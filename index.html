@@ -651,9 +651,9 @@
           _syncMeta: { profileAt: 0, pinAt: 0, themeAt: 0, remindersAt: 0, rulesAt: 0, routineContractAt: 0, skillContractAt: 0, completedDaysAt: 0, vacationAt: 0, tasksAt: 0, rewardsAt: 0, consequencesAt: 0, economyAt: 0, goalAt: 0 },
           startingTokens: 0, tokens: 0, streak: 0, freezesOwned: 0, goalRewardId: 'r_cinema',
           vacation: { active: false, startedAt: null, note: '' },
-          days: {}, history: [], deletedHistoryIds: [], claimedMedals: {},
+          days: {}, history: [], deletedHistoryIds: [], deletedTaskIds: [], claimedMedals: {},
           theme: { mode: 'light', nightStart: '20:30', dayStart: '07:00' },
-          notifSettings: { tgEnabled: false, gasUrl: '', gasSecret: '', tgChatId: '', webPushEnabled: false },
+          notifSettings: { tgEnabled: false, gasUrl: '', gasSecret: '', tgChatId: '', tgChatIds: [], webPushEnabled: false },
           reminders: [
             { id: 'rem_am', title: 'Утренняя рутина (зубы, кровать)', time: '08:00', days: [0,1,2,3,4,5,6], enabled: true },
             { id: 'rem_eval', title: 'Подвести итоги дня и получить жетоны', time: '20:00', days: [0,1,2,3,4,5,6], enabled: true },
@@ -680,10 +680,12 @@
             state.rewardRequests = Array.isArray(p.rewardRequests) ? p.rewardRequests : [];
             state.proposals = Array.isArray(p.proposals) ? p.proposals : [];
             state.deletedHistoryIds = Array.isArray(p.deletedHistoryIds) ? p.deletedHistoryIds : [];
+            state.deletedTaskIds = Array.isArray(p.deletedTaskIds) ? p.deletedTaskIds : [];
             state.role = p.role === 'child' ? 'child' : 'parent';
             state.familyCode = typeof p.familyCode === 'string' ? p.familyCode : '';
             state.startingTokens = Math.max(0, Math.min(50, Number(p.startingTokens) || 0));
             state.notifSettings = { ...createInitialState().notifSettings, ...(p.notifSettings || {}) };
+            state.notifSettings.tgChatIds = Array.isArray(state.notifSettings.tgChatIds) ? state.notifSettings.tgChatIds.map(String).map(s => s.trim()).filter(Boolean) : [];
             state.lastCloudSyncAt = typeof p.lastCloudSyncAt === 'string' ? p.lastCloudSyncAt : null;
             state._syncMeta = { ...createInitialState()._syncMeta, ...(p._syncMeta || {}) };
             ['routineContract', 'skillContract'].forEach(ck => {
@@ -1089,7 +1091,7 @@
                 const t = state.tasks.find(x => x.id === prop.targetId);
                 if (t) { t.title = fTitle; if (fIcon) t.icon = fIcon; if (prop.scheduleType) { t.scheduleType = prop.scheduleType; if (prop.scheduleType === 'weekdays') t.days = [0,1,2,3,4]; } }
               } else if (prop.action === 'remove' && prop.targetId) {
-                const t = state.tasks.find(x => x.id === prop.targetId); if (t) { t.selected = false; invalidateContractSign('routine', 'Убрано дело из рутины'); }
+                const t = state.tasks.find(x => x.id === prop.targetId); if (t) { t.selected = false; if (!Array.isArray(state.deletedTaskIds)) state.deletedTaskIds = []; if (t.id && !state.deletedTaskIds.includes(t.id)) state.deletedTaskIds.push(t.id); invalidateContractSign('routine', 'Убрано дело из рутины'); }
               }
             } else if (prop.category === 'reward') {
               if (prop.action === 'add') state.rewards.push({ id: 'r_p_' + Date.now(), title: fTitle, icon: fIcon || '🎁', cost: Math.max(1, Number(fCost)||6), selected: true, isCustom: true });
@@ -1319,7 +1321,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.6';
+      const APP_BUILD = '5.4.9';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2143,6 +2145,28 @@
           else mergedDays[dKey] = mergeSingleDay(ld, rd, bd);
         });
         merged.days = mergedDays;
+
+        // Списки дел: объединяем по id с учётом удалённых (deletedTaskIds)
+        const delTaskIds = Array.from(new Set([...(Array.isArray(R.deletedTaskIds) ? R.deletedTaskIds : []), ...(Array.isArray(L.deletedTaskIds) ? L.deletedTaskIds : [])])).slice(-200);
+        merged.deletedTaskIds = delTaskIds;
+        const delTaskSet = new Set(delTaskIds);
+        const taskMap = {};
+        const addTasks = (arr) => {
+          (Array.isArray(arr) ? arr : []).forEach(raw => {
+            if (!raw || !raw.id || delTaskSet.has(raw.id)) return;
+            const cur = taskMap[raw.id];
+            if (!cur) {
+              taskMap[raw.id] = JSON.parse(JSON.stringify(raw));
+            } else {
+              // Предпочитаем запись с изменённым названием или более свежим состоянием
+              if (raw.selected && !cur.selected) taskMap[raw.id].selected = true;
+              if ((raw.title || '') !== (cur.title || '') && raw.isCustom) taskMap[raw.id] = JSON.parse(JSON.stringify(raw));
+            }
+          });
+        };
+        addTasks(R.tasks);
+        addTasks(L.tasks);
+        if (Object.keys(taskMap).length > 0) merged.tasks = Object.values(taskMap);
 
         // Заявки, предложения, история, медальки — объединение без потерь
         merged.rewardRequests = mergeItemArrays(L.rewardRequests, R.rewardRequests);
@@ -3468,7 +3492,7 @@
             ${sel.map(t => {
               const st = day.tasks[t.id] || 'todo', ch = st==='done'?'✓':st==='na'?'—':'', lbl = st==='done'?'Сделано':st==='na'?'Не актуально':'Не сделано';
               return `<div class="card row-between" style="padding:14px;${st==='na'?'opacity:0.65;':''}">
-                <div class="row" style="flex:1;"><span style="font-size:28px;">${escapeHtml(t.icon)}</span><div><div class="fw-bold" style="font-size:16px;">${escapeHtml(t.title)}</div><div class="txt-muted fw-bold" style="font-size:13px;">${lbl} · ${formatSchedule(t)}</div></div></div>
+                <div class="row" style="flex:1;"><span style="font-size:28px;">${escapeHtml(t.icon)}</span><div><div class="row-between" style="gap:6px;"><div class="fw-bold" style="font-size:16px;flex:1;">${escapeHtml(t.title)}</div>${!isChild ? `<button type="button" onclick="event.stopPropagation();App.openQuickTaskEditModal('${t.id}')" class="icon-btn" style="width:30px;height:30px;font-size:13px;" title="Править формулировку">✏️</button>` : `<button type="button" onclick="event.stopPropagation();App.openTaskProposalModal('${t.id}')" class="icon-btn" style="width:30px;height:30px;font-size:13px;" title="Предложить правку">💡</button>`}</div><div class="txt-muted fw-bold" style="font-size:13px;">${lbl} · ${formatSchedule(t)}</div></div></div>
                 <button type="button" onclick="AchivkiAPI.toggleTask('${t.id}',null,'${dStr}')" class="status-circle status-${st}">${ch}</button>
               </div>`;
             }).join('')}
@@ -3730,6 +3754,15 @@
         }
         if (sec === 'settings') {
           return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button><h2 class="h2 mb-4">⚙️ Напоминания и тема</h2>
+            <div class="card col mb-4">
+              <div class="row-between"><div class="h3">📲 Уведомления родителям в Telegram</div><span class="badge-pill">${(App.getParentTelegramChatIds ? App.getParentTelegramChatIds().length : 0)} шт.</span></div>
+              <p class="txt-info txt-muted">Укажите Telegram ID одного или обоих родителей (через запятую или с новой строки) — заявки ребёнка и итоги дня будут приходить всем в семье, а чужие семьи не будут беспокоить.</p>
+              <textarea id="tg-parent-ids-input" class="input input-sm" rows="2" placeholder="Например: 83855182, 123456789">${escapeHtml((App.getParentTelegramChatIds ? App.getParentTelegramChatIds() : []).join(', '))}</textarea>
+              <div class="grid-2">
+                <button type="button" onclick="App.saveParentTelegramIds()" class="btn btn-setup btn-xs">💾 Сохранить ID</button>
+                <button type="button" onclick="App.addCurrentTelegramId()" class="btn btn-soft btn-xs">➕ Подставить мой ID</button>
+              </div>
+            </div>
             <div class="card col mb-4"><div class="h3">🌗 Тема оформления</div><div class="grid-3">${[['light','☀️ День'],['night','🌙 Ночь'],['auto','🌗 Авто']].map(([m,l]) => `<button type="button" onclick="AchivkiAPI.updateSettings({theme:{mode:'${m}'}})" class="chip ${state.theme.mode===m?'active-setup':''}" style="text-align:center;">${l}</button>`).join('')}</div>
               <div class="grid-2 mt-2">
                 <label class="col" style="gap:4px;"><span class="txt-muted fw-bold" style="font-size:13px;">☀️ Время подъёма</span><input type="time" class="input input-sm" value="${escapeHtml(state.theme.dayStart||'07:00')}" onchange="AchivkiAPI.updateSettings({theme:{dayStart:this.value}})" /></label>
@@ -4049,7 +4082,16 @@
         },
         renameTask(id, v) { const t = state.tasks.find(x => x.id === id); if (t && v.trim()) { t.title = v.trim(); saveState(); } },
         setTaskIcon(id, em) { const t = state.tasks.find(x => x.id === id); if (t && em.trim()) { t.icon = em.trim(); saveState(); render(); } },
-        deleteTask(id) { const wasSel = (state.tasks.find(x => x.id === id) || {}).selected; state.tasks = state.tasks.filter(x => x.id !== id); if (wasSel) invalidateContractSign('routine', 'Удалено дело из рутины'); saveState(); render(); },
+        deleteTask(id) {
+          const target = state.tasks.find(x => x.id === id);
+          const wasSel = !!(target && target.selected);
+          state.tasks = state.tasks.filter(x => x.id !== id);
+          if (!Array.isArray(state.deletedTaskIds)) state.deletedTaskIds = [];
+          if (id && !state.deletedTaskIds.includes(id)) state.deletedTaskIds.push(id);
+          if (state.deletedTaskIds.length > 200) state.deletedTaskIds = state.deletedTaskIds.slice(-200);
+          if (wasSel) invalidateContractSign('routine', 'Удалено дело из рутины');
+          saveState(); render();
+        },
         addCustomTask() {
           const title = (document.getElementById('new-task-title')?.value||'').trim(), icon = (document.getElementById('new-task-emoji')?.value||'').trim() || '⭐';
           if (!title) { showToast('Введите название дела'); return; }
@@ -4505,19 +4547,53 @@ service cloud.firestore {
 }`;
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">🛡️ Правила Firestore</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div><p class="txt-info txt-muted">Вставьте в Firebase Console → Firestore Database → Rules вместо тестового режима:</p><pre style="background:var(--surface-soft);padding:12px;border-radius:14px;font-size:12px;overflow-x:auto;margin:0;">${escapeHtml(rules)}</pre><button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm">Закрыть</button></div></div>`;
         },
-        sendTelegramNotif(text) {
+        getParentTelegramChatIds() {
+          const ns = state.notifSettings || {};
+          const list = [];
+          if (Array.isArray(ns.tgChatIds)) ns.tgChatIds.forEach(x => { const v = String(x || '').trim(); if (v && !list.includes(v)) list.push(v); });
+          if (ns.tgChatId) { const v = String(ns.tgChatId).trim(); if (v && !list.includes(v)) list.push(v); }
+          return list;
+        },
+        sendTelegramNotif(text, opts) {
           const ns = state.notifSettings || {};
           const url = ns.gasUrl || SUPPORT_GAS_URL;
-          const chatId = ns.tgChatId || SUPPORT_CHAT_ID;
-          if (!url || !chatId) return false;
+          const isSupport = !!(opts && opts.support);
+          const chatIds = isSupport ? [SUPPORT_CHAT_ID] : this.getParentTelegramChatIds();
+          if (!url || !chatIds.length) return false;
           try {
-            fetch(url, {
-              method: 'POST', mode: 'no-cors',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ chat_id: chatId, text: String(text || '') })
-            }).catch(() => {});
+            chatIds.forEach(chatId => {
+              fetch(url, {
+                method: 'POST', mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ chat_id: chatId, text: String(text || '') })
+              }).catch(() => {});
+            });
             return true;
           } catch (e) { return false; }
+        },
+        saveParentTelegramIds() {
+          const raw = (document.getElementById('tg-parent-ids-input')?.value || '');
+          const ids = Array.from(new Set(raw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean)));
+          if (!state.notifSettings) state.notifSettings = {};
+          state.notifSettings.tgChatIds = ids;
+          state.notifSettings.tgChatId = ids[0] || '';
+          state.notifSettings.tgEnabled = ids.length > 0;
+          saveState({ fast: true }); render();
+          showToast(ids.length ? `Сохранено Telegram ID родителей: ${ids.length}` : 'Список Telegram ID очищен');
+        },
+        addCurrentTelegramId() {
+          let tgId = '';
+          try {
+            const u = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe && window.Telegram.WebApp.initDataUnsafe.user;
+            if (u && u.id) tgId = String(u.id);
+          } catch (e) {}
+          if (!tgId) { showToast('Откройте приложение внутри Telegram, чтобы подставить ваш ID'); return; }
+          const ns = state.notifSettings || {};
+          const ids = Array.isArray(ns.tgChatIds) ? ns.tgChatIds.slice() : [];
+          if (!ids.includes(tgId)) ids.push(tgId);
+          state.notifSettings = { ...ns, tgChatIds: ids, tgChatId: ids[0] || tgId, tgEnabled: true };
+          saveState({ fast: true }); render();
+          showToast(`Добавлен ваш Telegram ID: ${tgId}`);
         },
         submitDayForReview(dStr) { AchivkiAPI.submitDayForReview(dStr); },
         openDayReviewFromInbox(dStr) {
@@ -4526,6 +4602,60 @@ service cloud.firestore {
           state.moreSection = 'menu';
           saveState({ skipCloud: true }); render();
           setTimeout(() => App.openEvaluateModal(dStr), 60);
+        },
+        openQuickTaskEditModal(taskId) {
+          const t = (state.tasks || []).find(x => x.id === taskId);
+          if (!t) return;
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">✏️ Правка формулировки дела</h3><button type="button" onclick="App.closeModal()" class="icon-btn" style="width:32px;height:32px;">✕</button></div>
+            <div class="txt-muted" style="font-size:13.5px;">Новое название применится сегодня и во всех следующих днях. Подпись договора сохранится.</div>
+            <div class="row">
+              <input id="qt-ed-icon" type="text" class="input emoji-input" value="${escapeHtml(t.icon || '⭐')}" maxlength="4" />
+              <input id="qt-ed-title" type="text" class="input input-sm" value="${escapeHtml(t.title || '')}" placeholder="Формулировка дела" onkeydown="if(event.key==='Enter'){event.preventDefault();App.saveQuickTaskEdit('${t.id}');}" />
+            </div>
+            <div class="grid-2 mt-2">
+              <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button>
+              <button type="button" onclick="App.saveQuickTaskEdit('${t.id}')" class="btn btn-setup btn-sm">Сохранить</button>
+            </div>
+          </div></div>`;
+          setTimeout(() => document.getElementById('qt-ed-title')?.focus(), 40);
+        },
+        saveQuickTaskEdit(taskId) {
+          const t = (state.tasks || []).find(x => x.id === taskId);
+          if (!t) return;
+          const ic = (document.getElementById('qt-ed-icon')?.value || '').trim();
+          const ti = (document.getElementById('qt-ed-title')?.value || '').trim();
+          if (!ti) { showToast('Введите формулировку дела'); return; }
+          if (ic) t.icon = ic;
+          t.title = ti;
+          const dStr = state.selectedDate || todayStr();
+          if (state.days && state.days[dStr]) state.days[dStr].taskSnapshot = null;
+          this.closeModal();
+          saveState({ fast: true }); render();
+          showToast('Формулировка обновлена для следующих дней ✓');
+        },
+        openTaskProposalModal(taskId) {
+          const t = (state.tasks || []).find(x => x.id === taskId);
+          if (!t) return;
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">💡 Предложить правку дела</h3><button type="button" onclick="App.closeModal()" class="icon-btn" style="width:32px;height:32px;">✕</button></div>
+            <div class="txt-muted" style="font-size:13.5px;">Сейчас: ${escapeHtml(t.icon || '⭐')} ${escapeHtml(t.title || '')}</div>
+            <input id="tp-title" type="text" class="input input-sm" value="${escapeHtml(t.title || '')}" placeholder="Как лучше сформулировать?" />
+            <input id="tp-comment" type="text" class="input input-sm" placeholder="Комментарий для родителя (необязательно)" />
+            <div class="grid-2 mt-2">
+              <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button>
+              <button type="button" onclick="App.submitTaskProposal('${t.id}')" class="btn btn-setup btn-sm">Отправить</button>
+            </div>
+          </div></div>`;
+        },
+        submitTaskProposal(taskId) {
+          const t = (state.tasks || []).find(x => x.id === taskId);
+          if (!t) return;
+          const ti = (document.getElementById('tp-title')?.value || '').trim();
+          const cm = (document.getElementById('tp-comment')?.value || '').trim();
+          if (!ti) { showToast('Введите формулировку'); return; }
+          this.closeModal();
+          AchivkiAPI.submitProposal({ category: 'task', action: 'edit', targetId: t.id, icon: t.icon, title: ti, comment: cm });
         },
         testNotif() {
           playGentleChime();
