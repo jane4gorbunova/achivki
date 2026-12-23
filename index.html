@@ -1321,7 +1321,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.12';
+      const APP_BUILD = '5.4.14';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -3764,25 +3764,20 @@
           return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button><h2 class="h2 mb-4">⚙️ Напоминания и тема</h2>
             <div class="card col mb-4">
               <div class="row-between">
-                <div class="h3">📲 Уведомления родителям в Telegram</div>
-                <span class="badge-pill">${(App.getParentTelegramChatIds ? App.getParentTelegramChatIds().length : 0)} получат</span>
+                <div>
+                  <div class="h3">📲 Уведомления в Telegram</div>
+                  <div class="txt-muted fw-bold" style="font-size:13px;">Заявки ребёнка и итоги дня приходят родителям автоматически</div>
+                </div>
+                <button type="button" role="switch" aria-checked="${!!(state.notifSettings && state.notifSettings.tgEnabled)}" onclick="App.toggleTelegramNotifs()" class="toggle-switch ${(state.notifSettings && state.notifSettings.tgEnabled) ? 'on' : ''}" aria-label="Уведомления в Telegram"><span class="toggle-knob"></span></button>
               </div>
               <div class="info-flat ${(App.getParentTelegramChatIds && App.getParentTelegramChatIds().length) ? 'info-accent' : 'info-amber'}" style="padding:10px 12px;font-size:13.5px;">
                 ${(App.getParentTelegramChatIds && App.getParentTelegramChatIds().length)
-                  ? `✅ Активно. Заявки ребёнка и итоги дня уходят на: <strong>${escapeHtml(App.getParentTelegramChatIds().join(', '))}</strong>`
-                  : `⚠️ Получатели не настроены. Нажмите <strong>«⚡ Подключить авто»</strong> на телефоне каждого родителя.`}
+                  ? `✅ Подключено для родителей в семье. Достаточно нажать «Старт» у бота.`
+                  : `Откройте «Ачивки» в Telegram и нажмите «Включить» — привязка пройдёт сама.`}
               </div>
-              ${(() => {
-                const ids = App.getParentTelegramChatIds ? App.getParentTelegramChatIds() : [];
-                if (!ids.length) return '';
-                return `<div class="row" style="flex-wrap:wrap;gap:6px;">${ids.map(id => `<span class="badge-pill" style="gap:6px;">ID ${escapeHtml(id)} <button type="button" onclick="App.removeTelegramParentId('${escapeHtml(id)}')" style="font-weight:800;color:var(--rose-text);" aria-label="Удалить ID">✕</button></span>`).join('')}</div>`;
-              })()}
-              <details class="method-acc" style="padding:11px 13px;"><summary><span style="font-size:14px;">📖 Простая инструкция для мамы и папы</span><span class="acc-chevron">▼</span></summary><div class="method-acc-body" style="font-size:13.5px;"><div>1. <strong>Обязательно</strong> зайдите в чат с ботом в Telegram и нажмите <strong>Старт</strong> (иначе бот не имеет права писать вам).</div><div>2. Откройте «Ачивки» через кнопку бота (внутри Telegram) и нажмите <strong>«⚡ Подключить авто»</strong> — ваш ID добавится в общий семейный список.</div><div>3. Повторите на втором телефоне. Если кто-то открыл в браузере — вставьте ID из <code>@userinfobot</code> ниже и нажмите <strong>«Сохранить»</strong>.</div></div></details>
-              <textarea id="tg-parent-ids-input" class="input input-sm" rows="2" placeholder="ID родителей через запятую, например: 83855182, 123456789">${escapeHtml((App.getParentTelegramChatIds ? App.getParentTelegramChatIds() : []).join(', '))}</textarea>
-              <div class="grid-3">
-                <button type="button" onclick="App.autoLinkTelegramParentId()" class="btn btn-accent btn-xs">⚡ Подключить авто</button>
-                <button type="button" onclick="App.saveParentTelegramIds()" class="btn btn-setup btn-xs">💾 Сохранить</button>
-                <button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">📨 Тест всем</button>
+              <div class="grid-2">
+                <button type="button" onclick="App.autoLinkTelegramParentId()" class="btn btn-accent btn-xs">⚡ Включить для меня</button>
+                <button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">📨 Проверить</button>
               </div>
             </div>
             <div class="card col mb-4"><div class="h3">🌗 Тема оформления</div><div class="grid-3">${[['light','☀️ День'],['night','🌙 Ночь'],['auto','🌗 Авто']].map(([m,l]) => `<button type="button" onclick="AchivkiAPI.updateSettings({theme:{mode:'${m}'}})" class="chip ${state.theme.mode===m?'active-setup':''}" style="text-align:center;">${l}</button>`).join('')}</div>
@@ -3792,6 +3787,14 @@
               </div>
             </div>
             <div class="card col mb-4"><div class="row-between"><div class="h3">🔔 Напоминания</div><button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">Проверить</button></div>${state.reminders.map(r => `<div class="info-flat row-between" style="padding:10px 12px;gap:8px;"><div style="flex:1;min-width:0;"><div class="fw-bold" style="font-size:14px;">${escapeHtml(r.title)}</div><input type="time" class="input input-sm mt-2" style="width:126px;padding:6px 10px;" value="${escapeHtml(r.time||'08:00')}" onchange="App.setRemTime('${r.id}',this.value)" /></div><button type="button" role="switch" aria-checked="${r.enabled}" onclick="App.toggleRem('${r.id}')" class="toggle-switch ${r.enabled?'on':''}" aria-label="Напоминание"><span class="toggle-knob"></span></button></div>`).join('')}</div>
+            <div class="card col mb-4">
+              <div class="h3">👨‍👩‍👧 Второй родитель</div>
+              <div class="txt-muted fw-bold" style="font-size:13.5px;">Быстрый вход по коду семьи и готовая инструкция для отправки в мессенджер.</div>
+              <div class="grid-2">
+                <button type="button" onclick="App.openSecondParentJoinModal()" class="btn btn-sky btn-xs">👨‍👩‍👧 Вход 2-го родителя</button>
+                <button type="button" onclick="App.copySecondParentInvite()" class="btn btn-soft btn-xs">📋 Инструкция 2-му</button>
+              </div>
+            </div>
             <div class="card col mb-4">
               <div class="h3">📱 Уведомления браузера</div>
               <div class="info-flat row-between" style="padding:10px 12px;">
@@ -4602,6 +4605,17 @@ service cloud.firestore {
           showToast(`✅ ${u.name} (ID ${detected}) добавлен и проверен!`);
           return true;
         },
+        toggleTelegramNotifs() {
+          if (!state.notifSettings) state.notifSettings = {};
+          const next = !state.notifSettings.tgEnabled;
+          if (next) {
+            this.autoLinkTelegramParentId();
+          } else {
+            state.notifSettings.tgEnabled = false;
+            saveState({ fast: true }); render();
+            showToast('Уведомления в Telegram выключены');
+          }
+        },
         removeTelegramParentId(idToRemove) {
           const target = String(idToRemove || '').trim();
           if (!target) return;
@@ -4612,6 +4626,62 @@ service cloud.firestore {
           state.notifSettings.tgEnabled = cur.length > 0;
           saveState({ fast: true }); render();
           showToast(`ID ${target} удалён из списка`);
+        },
+        getSecondParentInviteText() {
+          const code = (state.familyCode || '').trim() || 'СНАЧАЛА СОЗДАЙТЕ КОД СЕМЬИ';
+          const url = window.location.href.split('#')[0];
+          const child = (state.profile && state.profile.childName) ? state.profile.childName : 'ребёнка';
+          return [
+            `Привет! Подключайся к «Ачивкам» — это наш семейный трекер рутин и жетонов для ${child}. Ничего настраивать с нуля не нужно:`,
+            `1. Открой приложение: ${url}`,
+            `2. Зайди в «Ещё → Код семьи» и введи код: ${code}`,
+            `3. В чате с ботом нажми «Старт», затем в «Ещё → Напоминания и тема» нажми «⚡ Подключить авто» и «📨 Тест всем».`
+          ].join('\n');
+        },
+        copySecondParentInvite() {
+          copyTextSafe(this.getSecondParentInviteText(), 'Инструкция для второго родителя скопирована 📋');
+        },
+        openSecondParentJoinModal() {
+          const codePrefill = (state.familyCode || '').trim();
+          document.getElementById('modal-root').innerHTML = `
+            <div class="modal-backdrop" onclick="App.closeModal()">
+              <div class="modal-sheet col" onclick="event.stopPropagation()">
+                <div class="row-between">
+                  <h3 class="h3">👨‍👩‍👧 Вход второго родителя</h3>
+                  <button type="button" onclick="App.closeModal()" class="icon-btn" aria-label="Закрыть">✕</button>
+                </div>
+                <div class="info-flat info-setup" style="font-size:14px;">
+                  <strong>Коротко о приложении:</strong> трекер рутин и жетонов для ребёнка. Роли <em>Родитель / Ребёнок</em> переключаются с PIN, а заявки и итоги дня приходят в Telegram.
+                </div>
+                <div class="info-note" style="font-size:13.5px;">
+                  1. Введите общий код семьи (<code>ACH-...</code>) и нажмите <strong>«Подключиться к семье»</strong>.<br/>
+                  2. После загрузки данных зайдите в <strong>«Ещё → Напоминания и тема»</strong> и нажмите <strong>«⚡ Подключить авто»</strong>.
+                </div>
+                <div>
+                  <label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Код семьи</label>
+                  <input id="join-second-parent-code" type="text" class="input" value="${escapeHtml(codePrefill)}" placeholder="Например: ACH-4K7M2P" style="text-transform:uppercase;" />
+                </div>
+                <button type="button" onclick="App.submitSecondParentJoin()" class="btn btn-setup btn-full">🔗 Подключиться к семье</button>
+                <button type="button" onclick="App.copySecondParentInvite()" class="btn btn-soft btn-sm btn-full">📋 Скопировать инструкцию для 2-го родителя</button>
+              </div>
+            </div>
+          `;
+        },
+        submitSecondParentJoin() {
+          const inp = document.getElementById('join-second-parent-code');
+          const raw = inp ? inp.value : (state.familyCode || '');
+          const norm = AchivkiCloud.normalizeFamilyCode(raw);
+          if (!norm) { showToast('Введите код семьи, например ACH-4K7M2P'); return; }
+          const codeInp = document.getElementById('family-code-input');
+          if (codeInp) codeInp.value = norm;
+          state.familyCode = norm;
+          state.onboardingDone = true;
+          state.role = 'parent';
+          state.activeTab = 'more';
+          state.moreSection = 'cloud';
+          saveState({ fast: true });
+          this.closeModal();
+          this.connectCloudCode();
         },
         getParentTelegramChatIds() {
           const ns = state.notifSettings || {};
@@ -4729,8 +4799,7 @@ service cloud.firestore {
           if (state.notifSettings && state.notifSettings.webPushEnabled && 'Notification' in window && Notification.permission === 'granted') {
             try { new Notification('Ачивки', { body: 'Пора отметить дела и получить жетоны! 🪙' }); } catch (e) {}
           }
-          const ids = this.getParentTelegramChatIds ? this.getParentTelegramChatIds() : [];
-          showToast(sentTg ? `🔔 Тест отправлен в Telegram (${ids.join(', ')})!` : '🔔 ID не указан — нажмите «⚡ Подключить авто»');
+          showToast(sentTg ? '🔔 Тест отправлен в Telegram!' : '🔔 Включите Telegram-уведомления в один клик');
         },
         confirmReopenDay(dStr) {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">✏️ Пересмотреть итоги дня?</h3><p class="txt-info txt-muted">Начисленные за сегодня жетоны и отметка завершения дня отменятся — вы сможете поправить дела и подвести итоги заново.</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.reopenTodayDay('${dStr}')" class="btn btn-amber btn-sm">Пересмотреть</button></div></div></div>`;
