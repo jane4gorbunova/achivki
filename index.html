@@ -64,7 +64,7 @@
     html, body {
       margin: 0; padding: 0; background-color: var(--bg); color: var(--text-primary);
       font-family: 'Manrope', system-ui, -apple-system, sans-serif; font-size: 16px; line-height: 1.5;
-      overflow-x: hidden; min-height: 100%;
+      overflow-x: clip; min-height: 100%;
     }
     body { transition: background-color 0.2s ease, color 0.2s ease; }
     h1, h2, h3, h4, p { margin: 0; }
@@ -116,11 +116,12 @@
 
     /* 4. ОБОЛОЧКА, РОЛИ, PIN, НАВИГАЦИЯ */
     #app-root { display: flex; flex-direction: column; max-width: 540px; margin: 0 auto; min-height: 100vh; position: relative; }
-    .screen-wrap { padding: 18px 18px 92px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+    .screen-wrap { padding: 18px 18px 124px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
     .sticky-footer {
-      position: sticky; bottom: 0; z-index: 25;
-      padding: 10px 0 12px; margin-top: 12px;
-      background: linear-gradient(180deg, transparent 0%, var(--bg) 28%);
+      position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
+      width: 100%; max-width: 540px; z-index: 35;
+      padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px));
+      background: linear-gradient(180deg, transparent 0%, var(--bg) 26%);
     }
     .saved-chip {
       display: inline-flex; align-items: center; gap: 4px;
@@ -480,7 +481,7 @@
             '🎧 Тёплый ночник или аудиосказка'
           ],
           techniques: [
-            { icon: '🎫', title: 'Пропуск перед сном', desc: '1–2 билетика на вечер; неиспользованный утром даёт бонус.' },
+            { icon: '🎫', title: 'Пропуск перед сном', desc: '1–2 билетика на вечер для 1 спокойного обращения (попить, обнять). Неиспользованный утром даёт бонус, а доп. пропуск можно «купить» за 1 🪙 из заработанных жетонов.' },
             { icon: '🪑', title: 'Метод стула', desc: 'Сидите рядом и отодвигайтесь к двери каждые 2–3 дня.' },
             { icon: '👀', title: 'Спокойные проверки', desc: 'Короткий спокойный визит через 5, затем через 10 минут.' }
           ]
@@ -503,12 +504,12 @@
       ];
 
       const QUALITY_TIME_IDEAS = [
-        { icon: '🎨', title: 'Порисовать вместе одним маркером по очереди', time: '10' },
-        { icon: '🗣️', title: 'Игра «3 хорошие вещи за сегодня»', time: '10' },
-        { icon: '🃏', title: 'Сыграть партию в настолку или карты', time: '30' },
-        { icon: '🥞', title: 'Приготовить вместе простой десерт или пиццу', time: '30' },
-        { icon: '🚲', title: 'Прогулка на велосипедах / самокатах', time: 'weekend' },
-        { icon: '⛺', title: 'Построить дома шалаш из пледов и почитать с фонариком', time: 'weekend' }
+        { id: 'qt_draw', icon: '🎨', title: 'Порисовать вместе одним маркером по очереди', time: '10', defaultMinutes: 15 },
+        { id: 'qt_3good', icon: '🗣️', title: 'Игра «3 хорошие вещи за сегодня»', time: '10', defaultMinutes: 10 },
+        { id: 'qt_board', icon: '🃏', title: 'Сыграть партию в настолку или карты', time: '30', defaultMinutes: 30 },
+        { id: 'qt_cook', icon: '🥞', title: 'Приготовить вместе простой десерт или пиццу', time: '30', defaultMinutes: 30 },
+        { id: 'qt_bike', icon: '🚲', title: 'Прогулка на велосипедах / самокатах', time: 'weekend', defaultMinutes: 45 },
+        { id: 'qt_tent', icon: '⛺', title: 'Построить дома шалаш из пледов и почитать с фонариком', time: 'weekend', defaultMinutes: 40 }
       ];
 
       // =======================================================================
@@ -600,7 +601,7 @@
       function computeThresholds(activeCount) {
         const N = Math.max(1, activeCount || 1);
         const twoMin = Math.ceil(N * 0.9), oneMin = Math.ceil(N * 0.7), consMax = Math.floor(N * 0.6);
-        return { N, twoMin, oneMin, consMax, hasZeroBand: consMax + 1 < oneMin };
+        return { N, twoMin, oneMin, consMax, hasZeroBand: consMax + 1 < oneMin, zeroLabel: (consMax + 1 === oneMin - 1) ? `${consMax + 1} из ${N}` : `${consMax + 1}–${oneMin - 1} из ${N}` };
       }
       function isTaskScheduledForDate(task, dateStr) {
         if (!task) return true;
@@ -856,7 +857,7 @@
           <div class="col" style="gap:12px;">
             <div class="info-flat info-sky"><strong>Доказательная сомнология (AAP / AASM)</strong> — справочник для навыка «Самостоятельное засыпание». Без штрафов и пугалок.</div>
             <div class="card col" style="gap:6px;"><div class="h3">Гигиена сна</div><div class="txt-info txt-muted">• За 60 минут до сна — без экранов.<br/>• Прохладная комната (18–21 °C) и тусклый тёплый ночник.<br/>• Короткий предсказуемый ритуал перед кроватью.</div></div>
-            <div class="card col" style="gap:6px;"><div class="h3">3 мягкие техники</div><div class="txt-info">• <strong>Пропуск перед сном (Bedtime Pass):</strong> 1–2 билетика на вечер; неиспользованный утром даёт бонус.<br/>• <strong>Метод стула (Camping Out):</strong> родитель сидит рядом и постепенно отодвигается к двери.<br/>• <strong>Спокойные проверки (Check-in):</strong> короткий спокойный визит через 5, затем через 10 минут.</div></div>
+            <div class="card col" style="gap:6px;"><div class="h3">3 мягкие техники</div><div class="txt-info">• <strong>Пропуск перед сном (Bedtime Pass):</strong> 1–2 билетика на вечер на одно спокойное обращение (попить, обнять). Неиспользованный утром даёт бонус; при желании дополнительный пропуск можно «купить» за 1 🪙 из заработанных жетонов.<br/>• <strong>Метод стула (Camping Out):</strong> родитель сидит рядом и постепенно отодвигается к двери.<br/>• <strong>Спокойные проверки (Check-in):</strong> короткий спокойный визит через 5, затем через 10 минут.</div></div>
             <a class="source-link-card" href="https://sleepeducation.org/healthy-sleep/healthy-sleep-habits/" target="_blank" rel="noopener noreferrer"><div class="source-link-title"><span>AASM / Sleep Education — Здоровый сон</span><span>↗</span></div><div class="source-link-desc">Рекомендации Американской академии медицины сна.</div></a>
           </div>
         `;
@@ -975,10 +976,10 @@
           return `<div class="card col"><div class="h3">📸 Совместное селфи</div><video id="cam-video-${target}" class="camera-video" autoplay playsinline muted></video><div class="grid-2"><button type="button" onclick="App.captureSelfie('${target}')" class="btn btn-setup btn-sm">📸 Снять</button><button type="button" onclick="App.cancelCamera()" class="btn btn-soft btn-sm">Отмена</button></div></div>`;
         }
         if (obj.hasSelfie && !obj.selfieData) {
-          return `<div class="card col"><div class="row-between"><div><div class="h3">📸 Селфи договора загружается…</div><div class="txt-muted fw-bold" style="font-size:13px;">Подписано: ${escapeHtml(formatHumanDate(obj.signedAt || todayStr()))}</div></div><label class="btn btn-soft btn-xs" style="cursor:pointer;">Переснять<input type="file" accept="image/*" capture="user" style="display:none" onchange="App.handleFileSelfie('${target}', this)" /></label></div></div>`;
+          return `<div class="card col"><div class="row-between"><div><div class="h3">📸 Селфи договора загружается…</div><div class="txt-muted fw-bold" style="font-size:13px;">Подписано: ${escapeHtml(formatHumanDate(obj.signedAt || todayStr()))}</div></div><button type="button" onclick="App.startLiveSelfie('${target}')" class="btn btn-soft btn-xs">Переснять</button></div></div>`;
         }
         if (obj.selfieData) {
-          return `<div class="card col"><div class="row-between"><div><div class="h3">📸 Селфи договора готово!</div><div class="txt-muted fw-bold" style="font-size:13px;">Подписано: ${escapeHtml(formatHumanDate(obj.signedAt || todayStr()))}</div></div><label class="btn btn-soft btn-xs" style="cursor:pointer;">Переснять<input type="file" accept="image/*" capture="user" style="display:none" onchange="App.handleFileSelfie('${target}', this)" /></label></div><img src="${obj.selfieData}" alt="Селфи" style="width:100%;height:220px;object-fit:cover;border-radius:20px;border:2px solid var(--border);" /></div>`;
+          return `<div class="card col"><div class="row-between"><div><div class="h3">📸 Селфи договора готово!</div><div class="txt-muted fw-bold" style="font-size:13px;">Подписано: ${escapeHtml(formatHumanDate(obj.signedAt || todayStr()))}</div></div><button type="button" onclick="App.startLiveSelfie('${target}')" class="btn btn-soft btn-xs">Переснять</button></div><img src="${obj.selfieData}" alt="Селфи" style="width:100%;height:220px;object-fit:cover;border-radius:20px;border:2px solid var(--border);" /></div>`;
         }
         if (cameraMode === 'fallback') {
           return `<div class="card col"><div class="h3">✍️ Подписание именами</div><div><label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Подпись родителя</label><input type="text" class="input input-sm" value="${escapeHtml(obj.parentSigText||'')}" oninput="App.setSigText('${target}','parent',this.value)" placeholder="Мама / Папа" /></div><div><label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Подпись ребёнка</label><input type="text" class="input input-sm" value="${escapeHtml(obj.childSigText||'')}" oninput="App.setSigText('${target}','child',this.value)" placeholder="${escapeHtml(childName)}" /></div><label class="btn btn-sky btn-sm btn-full mt-2" style="cursor:pointer;">📸 Сделать селфи<input type="file" accept="image/*" capture="user" style="display:none" onchange="App.handleFileSelfie('${target}', this)" /></label></div>`;
@@ -1038,6 +1039,7 @@
             comment: (comment||'').trim(), status: 'pending', parentReply: ''
           };
           state.proposals.unshift(prop); saveState({ fast: true }); playGentleChime(); render();
+          if (window.App && App.sendTelegramNotif) App.sendTelegramNotif(`💡 Новое предложение от ребёнка в «Ачивках»: ${prop.icon} ${prop.title}`);
           showToast('💡 Предложение отправлено родителю!'); return prop;
         },
 
@@ -1080,14 +1082,14 @@
           if (!r || state.tokens < r.cost) { showToast('Недостаточно жетонов'); return false; }
           if ((state.rewardRequests||[]).some(q => !q.isFreeze && q.rewardId === rewardId && q.status === 'pending')) { showToast('⏳ Запрос уже ждёт ответа'); return false; }
           const req = { id: 'req_' + Date.now(), createdAt: todayStr(), rewardId: r.id, title: formatRewardTitle(r), icon: r.icon, cost: r.cost, isFreeze: false, status: 'pending', parentReply: '' };
-          state.rewardRequests.unshift(req); saveState({ fast: true }); playGentleChime(); render(); showToast('🎁 Запрос отправлен родителю!'); return req;
+          state.rewardRequests.unshift(req); saveState({ fast: true }); playGentleChime(); render(); if (window.App && App.sendTelegramNotif) App.sendTelegramNotif(`🎁 Запрос награды в «Ачивках»: ${req.icon} ${req.title} (${req.cost} 🪙)`); showToast('🎁 Запрос отправлен родителю!'); return req;
         },
         requestFreeze() {
           const cost = state.rules.freezeCost || 3;
           if (state.tokens < cost) { showToast(`Нужно ${cost} 🪙`); return false; }
           if ((state.rewardRequests||[]).some(q => q.isFreeze && q.status === 'pending')) { showToast('⏳ Запрос уже ждёт ответа'); return false; }
           const req = { id: 'req_f_' + Date.now(), createdAt: todayStr(), rewardId: '__freeze__', title: 'Заморозка серии', icon: '🧊', cost, isFreeze: true, status: 'pending', parentReply: '' };
-          state.rewardRequests.unshift(req); saveState({ fast: true }); playGentleChime(); render(); showToast('🧊 Запрос на заморозку отправлен!'); return req;
+          state.rewardRequests.unshift(req); saveState({ fast: true }); playGentleChime(); render(); if (window.App && App.sendTelegramNotif) App.sendTelegramNotif(`🧊 Ребёнок запросил заморозку серии (${req.cost} 🪙) в «Ачивках»`); showToast('🧊 Запрос на заморозку отправлен!'); return req;
         },
         reviewRewardRequest(requestId, decision, reply = '') {
           const req = (state.rewardRequests||[]).find(x => x.id === requestId);
@@ -1233,7 +1235,9 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4';
+      const APP_BUILD = '5.4.3';
+      const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
+      const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
         apiKey: "AIzaSyB3Htr4-Iqo-fWFZoGK0roHCF-QHeLTOMQ",
         authDomain: "achivki-b6b5a.firebaseapp.com",
@@ -2840,7 +2844,10 @@
       // =======================================================================
       // РЕНДЕР ОНБОРДИНГА
       // =======================================================================
-      const renderProgressBar = (i, tot = 11) => `<div class="progress-track mb-4"><div class="progress-fill" style="width:${Math.min(100, Math.round((i/tot)*100))}%;"></div></div>`;
+      const renderProgressBar = (i, tot = 11) => {
+        const isEditing = state.onboardingDone && (state.activeTab === 'edit_c1' || state.activeTab === 'edit_c2');
+        return `${isEditing ? `<div class="row-between mb-3"><span class="badge-pill" style="background:var(--setup-soft);color:var(--setup-text);">✏️ Редактирование договора</span><button type="button" onclick="App.confirmExitEdit()" class="icon-btn" title="Выйти без сохранения" aria-label="Выйти">✕</button></div>` : ''}<div class="progress-track mb-4"><div class="progress-fill" style="width:${Math.min(100, Math.round((i/tot)*100))}%;"></div></div>`;
+      };
 
       function renderOnboarding() {
         const s = state.step, p = state.profile;
@@ -3017,7 +3024,7 @@
                 <div class="card col mb-4">
                   <div class="row-between"><div><div class="fw-extra">🪙🪙 2 жетона</div><div class="txt-muted" style="font-size:14px;">Не менее 90% дел</div></div><span class="badge-pill" style="background:var(--accent-soft);color:var(--accent-text);">от ${th.twoMin} из ${th.N}</span></div>
                   <div class="row-between" style="padding-top:10px;border-top:1px solid var(--border);"><div><div class="fw-extra">🪙 1 жетон</div><div class="txt-muted" style="font-size:14px;">Не менее 70% дел</div></div><span class="badge-pill" style="background:var(--sky-soft);color:var(--sky-text);">от ${th.oneMin} из ${th.N}</span></div>
-                  ${th.hasZeroBand?`<div class="row-between" style="padding-top:10px;border-top:1px solid var(--border);"><div><div class="fw-extra">⚪ 0 жетонов</div><div class="txt-muted" style="font-size:14px;">61%–69% дел</div></div><span class="badge-pill">${th.consMax+1}–${th.oneMin-1} из ${th.N}</span></div>`:''}
+                  ${th.hasZeroBand?`<div class="row-between" style="padding-top:10px;border-top:1px solid var(--border);"><div><div class="fw-extra">⚪ 0 жетонов</div><div class="txt-muted" style="font-size:14px;">61%–69% дел</div></div><span class="badge-pill">${th.zeroLabel}</span></div>`:''}
                   <div class="row-between" style="padding-top:10px;border-top:1px solid var(--border);"><div><div class="fw-extra" style="color:var(--amber-text);">⚠️ Последствие из списка</div><div class="txt-muted" style="font-size:14px;">60% и ниже (жетоны не забираем)</div></div><span class="badge-pill" style="background:var(--amber-soft);color:var(--amber-text);">${th.consMax} и меньше</span></div>
                 </div>
                 <h3 class="h3 mb-3">🔥 Бонусы за регулярность</h3>
@@ -3138,8 +3145,9 @@
                   <div class="col" style="gap:6px;">
                     <div class="txt-info">• <strong>≥ 90%</strong> (от ${th.twoMin} из ${th.N}) → <strong>2 жетона 🪙🪙</strong></div>
                     <div class="txt-info">• <strong>≥ 70%</strong> (от ${th.oneMin} из ${th.N}) → <strong>1 жетон 🪙</strong></div>
-                    ${th.hasZeroBand?`<div class="txt-info">• <strong>61%–69%</strong> (${th.consMax+1}–${th.oneMin-1} из ${th.N}) → <strong>0 жетонов ⚪</strong></div>`:''}
+                    ${th.hasZeroBand?`<div class="txt-info">• <strong>61%–69%</strong> (${th.zeroLabel}) → <strong>0 жетонов ⚪</strong></div>`:''}
                     <div class="txt-info" style="color:var(--amber-text);">• <strong>≤ 60%</strong> (${th.consMax} и меньше) → <strong>Последствие из заранее согласованного списка</strong> (жетоны не сгорают!)</div>
+                    <div class="txt-info" style="color:var(--sky-text);margin-top:4px;">• <strong>🧊 Заморозка серии (${r.freezeCost} 🪙 в Магазине):</strong> спасает огонёк серии 🔥, если день не задался (вышло последствие или 0 жетонов).</div>
                   </div>
                 </div>
               </div>`;
@@ -3168,7 +3176,7 @@
               <div class="card col mb-4">
                 <div class="h3">6. События «Вне договора»</div>
                 <div class="col" style="gap:6px;">
-                  <div class="txt-info">🌟 <strong>Супер-бонус (+1 или +2 🪙):</strong> за внеплановые добрые дела без просьбы, олимпиады, соревнования и помощь без напоминания.</div>
+                  <div class="txt-info">🌟 <strong>Супер-бонус (+1 или +2 🪙):</strong> за внеплановые добрые дела, инициативу и успехи (например, помощь без просьбы, олимпиада, соревнования и др.).</div>
                   <div class="txt-info">🛡️ <strong>Внеплановое последствие:</strong> только при серьёзном нарушении безопасности или уважения (например, намеренная порча вещи или грубость). Жетоны не сгорают!</div>
                 </div>
               </div>
@@ -3405,7 +3413,7 @@
           </div>` : `<div class="info-flat mb-4">⭐ Нажми ☆ на любой награде, чтобы поставить её целью!</div>`}
           <div id="shop-freeze-block" class="card col mb-4" style="border-color:var(--sky);background:var(--sky-soft);">
             <div class="row-between">
-              <div class="row"><span style="font-size:30px;">🧊</span><div><div class="h3">Заморозка серии</div><div class="txt-info" style="font-size:13.5px;">Спасёт огоньки. В запасе: <strong>${state.freezesOwned}</strong></div></div></div>
+              <div class="row"><span style="font-size:30px;">🧊</span><div><div class="h3">Заморозка серии</div><div class="txt-info" style="font-size:13.5px;">Спасает огонёк серии 🔥, если день не задался (последствие или 0 🪙). В запасе: <strong>${state.freezesOwned}</strong></div></div></div>
               ${isChild ? (frzPend?`<span class="badge-pill status-pill-pending">⏳ Ждёт</span>`:`<button type="button" onclick="AchivkiAPI.requestFreeze()" class="btn btn-sky btn-xs" ${state.tokens<state.rules.freezeCost?'disabled':''}>Хочу! (${state.rules.freezeCost} 🪙)</button>`) : `<button type="button" onclick="AchivkiAPI.buyFreeze()" class="btn btn-sky btn-xs" ${state.tokens<state.rules.freezeCost?'disabled':''}>${state.rules.freezeCost} 🪙</button>`}
             </div>
           </div>
@@ -3459,32 +3467,63 @@
           </div>`;
       }
 
-      let qtTimerId = null, qtTimerEndAt = 0, qtTimerRemainingSec = 600, qtTimerRunning = false, qtTimerActivity = 'Время вместе';
+      let qtTimerId = null, qtTimerEndAt = 0, qtTimerSelectedMin = 15, qtTimerRemainingSec = 900, qtTimerRunning = false, qtTimerStarted = false, qtTimerModalOpen = false, qtTimerActivity = null;
       function formatTimerMMSS(sec) {
         const s = Math.max(0, Math.round(sec));
         return `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`;
       }
       function updateQtTimerDOM() {
-        const el = document.getElementById('qt-timer-display');
-        if (el) el.textContent = formatTimerMMSS(qtTimerRemainingSec);
+        const txt = formatTimerMMSS(qtTimerRemainingSec);
+        const mEl = document.getElementById('qt-timer-modal-display');
+        if (mEl) mEl.textContent = txt;
+        const bEl = document.getElementById('qt-timer-banner-display');
+        if (bEl) bEl.textContent = txt;
+      }
+      function renderQtTimerModalHtml() {
+        if (!qtTimerActivity) return '';
+        const presets = [5, 10, 15, 20, 30, 45, 60];
+        return `<div class="modal-backdrop" onclick="App.closeQtTimerModal()"><div class="modal-sheet col" onclick="event.stopPropagation()" style="text-align:center;">
+          <div class="row-between">
+            <div class="row" style="gap:8px;text-align:left;"><span style="font-size:26px;">${escapeHtml(qtTimerActivity.icon)}</span><h3 class="h3" style="font-size:16.5px;">${escapeHtml(qtTimerActivity.title)}</h3></div>
+            <button type="button" onclick="App.closeQtTimerModal()" class="txt-muted fw-extra" style="font-size:20px;flex-shrink:0;">✕</button>
+          </div>
+          <div class="info-flat info-accent col" style="gap:10px;padding:18px 14px;">
+            <div class="fw-bold" style="font-size:13px;color:var(--accent-text);">${qtTimerRunning ? '⏱️ Таймер идёт' : (qtTimerStarted ? '⏸️ На паузе' : `⏱️ По умолчанию: ${qtTimerActivity.defaultMinutes} мин`)}</div>
+            <div id="qt-timer-modal-display" style="font-size:44px;font-weight:800;letter-spacing:1.5px;line-height:1.1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${formatTimerMMSS(qtTimerRemainingSec)}</div>
+            <div class="row" style="justify-content:center;gap:8px;">
+              <button type="button" onclick="App.adjQtTimerMinutes(-5)" class="btn btn-soft btn-xs" style="min-width:58px;">−5 мин</button>
+              <button type="button" onclick="App.adjQtTimerMinutes(-1)" class="btn btn-soft btn-xs" style="min-width:48px;">−1</button>
+              <button type="button" onclick="App.adjQtTimerMinutes(1)" class="btn btn-soft btn-xs" style="min-width:48px;">+1</button>
+              <button type="button" onclick="App.adjQtTimerMinutes(5)" class="btn btn-soft btn-xs" style="min-width:58px;">+5 мин</button>
+            </div>
+          </div>
+          <div class="chip-row" style="justify-content:flex-start;">
+            ${presets.map(m => `<button type="button" onclick="App.setQtTimerMinutes(${m})" class="chip ${qtTimerSelectedMin===m && !qtTimerRunning?'active-accent':''}" style="padding:7px 12px;">${m} мин</button>`).join('')}
+          </div>
+          <div class="grid-3">
+            <button type="button" onclick="App.toggleQtTimer()" class="btn btn-accent btn-sm">${qtTimerRunning?'Пауза':'Старт'}</button>
+            <button type="button" onclick="App.resetQtTimer()" class="btn btn-soft btn-sm">Сброс</button>
+            <button type="button" onclick="App.finishQtTimerNow()" class="btn btn-sky btn-sm">Готово</button>
+          </div>
+        </div></div>`;
       }
       function renderTogetherTab() {
         const f = state.qtFilter || 'all', ideas = QUALITY_TIME_IDEAS.filter(i => f === 'all' || i.time === f);
+        const showBanner = !!(qtTimerActivity && (qtTimerRunning || qtTimerStarted));
         return `
           <h2 class="h2 mb-3">💛 Время вместе</h2>
-          <div class="info-flat info-amber mb-4">Любовь и базовое внимание родителя безусловны — они НЕ зависят от жетонов.</div>
-          <div class="card col mb-4" style="border-color:var(--accent);background:var(--accent-soft);text-align:center;">
-            <div class="fw-extra" style="font-size:13px;color:var(--accent-text);">⏱️ ТАЙМЕР: ${escapeHtml(qtTimerActivity)}</div>
-            <div id="qt-timer-display" style="font-size:38px;font-weight:800;letter-spacing:1px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${formatTimerMMSS(qtTimerRemainingSec)}</div>
-            <div class="chip-row" style="justify-content:center;">${[5,10,15,30].map(m => `<button type="button" onclick="App.setQtTimerMinutes(${m})" class="chip" style="padding:6px 12px;">${m} мин</button>`).join('')}</div>
-            <div class="grid-3">
-              <button type="button" onclick="App.toggleQtTimer()" class="btn btn-accent btn-xs">${qtTimerRunning?'Пауза':'Старт'}</button>
-              <button type="button" onclick="App.resetQtTimer()" class="btn btn-soft btn-xs">Сброс</button>
-              <button type="button" onclick="App.finishQtTimerNow()" class="btn btn-sky btn-xs">Готово</button>
-            </div>
-          </div>
-          <div class="chip-row mb-4">${[['all','Любое'],['10','10 мин'],['30','30 мин'],['weekend','Выходной']].map(([v,l]) => `<button type="button" onclick="App.setQtFilter('${v}')" class="chip ${f===v?'active-accent':''}">${l}</button>`).join('')}</div>
-          <div class="col">${ideas.map(i => `<button type="button" onclick="App.pickQtActivity('${escapeHtml(i.title).replace(/'/g, '&#39;')}',${i.time==='weekend'?30:Number(i.time)||10})" class="card row" style="padding:14px;text-align:left;"><span style="font-size:28px;">${i.icon}</span><div><div class="fw-bold">${escapeHtml(i.title)}</div><div class="txt-muted" style="font-size:14px;">${i.time==='weekend'?'Выходной':i.time+' минут'} · нажми для таймера</div></div></button>`).join('')}</div>`;
+          <div class="info-flat info-amber mb-4">Любовь и базовое внимание родителя безусловны — они НЕ зависят от жетонов. Выберите занятие, чтобы открыть таймер.</div>
+          ${showBanner ? `
+            <button type="button" onclick="App.reopenQtTimerModal()" class="card row-between mb-4" style="width:100%;border-color:var(--accent);background:var(--accent-soft);padding:12px 14px;text-align:left;">
+              <div class="row" style="gap:10px;min-width:0;flex:1;">
+                <span style="font-size:24px;">${escapeHtml(qtTimerActivity.icon)}</span>
+                <div style="min-width:0;"><div class="fw-extra" style="font-size:13.5px;color:var(--accent-text);">${qtTimerRunning ? '⏱️ Идёт таймер' : '⏸️ Таймер на паузе'}</div><div class="fw-bold" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(qtTimerActivity.title)}</div></div>
+              </div>
+              <span id="qt-timer-banner-display" class="badge-pill" style="background:var(--accent-solid);color:#FFF;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${formatTimerMMSS(qtTimerRemainingSec)}</span>
+            </button>
+          ` : ''}
+          <div class="chip-row mb-4">${[['all','Любое'],['10','10–15 мин'],['30','30 мин'],['weekend','Выходной']].map(([v,l]) => `<button type="button" onclick="App.setQtFilter('${v}')" class="chip ${f===v?'active-accent':''}">${l}</button>`).join('')}</div>
+          <div class="col">${ideas.map(i => `<button type="button" onclick="App.openQtTimerModal('${i.id}')" class="card row-between" style="padding:14px;text-align:left;width:100%;"><div class="row" style="flex:1;min-width:0;"><span style="font-size:28px;">${i.icon}</span><div><div class="fw-bold">${escapeHtml(i.title)}</div><div class="txt-muted" style="font-size:13.5px;">${i.time==='weekend'?'Выходной · ':''}по умолчанию ${i.defaultMinutes} мин</div></div></div><span class="badge-pill" style="background:var(--accent-soft);color:var(--accent-text);flex-shrink:0;">⏱️ ${i.defaultMinutes} м</span></button>`).join('')}</div>`;
       }
 
       function renderMoreTab() {
@@ -3504,12 +3543,21 @@
               <h2 class="h2 mb-3">📜 Наш договор</h2>
               <div class="col" style="gap:12px;">
                 <div class="card col" style="gap:6px;"><div class="h3">1. Дела (${sel.length})</div>${sel.map(t => `<div class="txt-info">${escapeHtml(t.icon)} ${escapeHtml(t.title)} <span class="txt-muted">(${formatSchedule(t)})</span></div>`).join('')}</div>
-                <div class="card col" style="gap:6px;"><div class="h3">2. Жетоны и огонёк 🔥</div><div class="txt-info">Сделай <strong>${pl.twoRange}</strong> → <strong>2 🪙</strong> · <strong>${pl.oneRange}</strong> → <strong>1 🪙</strong> · <strong>${pl.consRange}</strong> → последствие.</div><div class="txt-muted" style="font-size:13.5px;">Огонёк горит за 1–2 🪙. Заработанные жетоны не сгорают! Заморозка в Магазине: <strong>${r.freezeCost} 🪙</strong>.</div></div>
+                <div class="card col" style="gap:6px;"><div class="h3">2. Жетоны и огонёк 🔥</div><div class="txt-info">Сделай <strong>${pl.twoRange}</strong> → <strong>2 🪙</strong> · <strong>${pl.oneRange}</strong> → <strong>1 🪙</strong> · <strong>${pl.consRange}</strong> → последствие.</div><div class="txt-muted" style="font-size:13.5px;">Огонёк горит за 1–2 🪙. Заработанные жетоны не сгорают! 🧊 <strong>Заморозка (${r.freezeCost} 🪙 в Магазине)</strong> спасает огонёк 🔥, если день не задался (последствие или 0 жетонов).</div></div>
                 <div class="card col" style="gap:6px;"><div class="h3">3. Бонусы</div><div class="txt-info">🔥 Неделя без пропусков → <strong>+${r.weekBonusTokens} 🪙</strong></div><div class="txt-info">🏅 Медалька месяца → <strong>${escapeHtml(formatMonthMedalBonus())}</strong></div></div>
                 <div class="card col" style="gap:6px;"><div class="h3">4. Награды (${selRew.length})</div>${selRew.map(rw => `<div class="row-between txt-info"><span>${escapeHtml(rw.icon)} ${escapeHtml(formatRewardTitle(rw))}</span><strong>${rw.cost} 🪙</strong></div>`).join('')}</div>
                 <div class="card col" style="gap:6px;"><div class="h3">5. Последствия</div>${selCons.map(c => `<div class="txt-info">${escapeHtml(c.icon)} ${escapeHtml(c.title)}</div>`).join('')}</div>
-                <div class="card col" style="gap:6px;"><div class="h3">6. Вне договора</div><div class="txt-info">🌟 Олимпиады, соревнования, помощь без просьбы → бонус.</div><div class="txt-info">🛡️ Нарушение безопасности или уважения → внеплановое последствие.</div></div>
-                ${!sc.skipped ? `<div class="card col" style="gap:6px;"><div class="h3">🌱 Договор №2: Навык</div><div class="txt-info"><strong>${escapeHtml(getActiveSkillTitle())}</strong> · цель ${sc.targetDays} дн. → <strong>${escapeHtml((sc.customRewardTitle||'').trim()||'Особая награда')}</strong></div></div>` : ''}
+                <div class="card col" style="gap:6px;"><div class="h3">6. Вне договора</div><div class="txt-info">🌟 Внеплановые добрые дела, инициатива и успехи (например, помощь без просьбы, олимпиада, соревнования и др.) → бонус.</div><div class="txt-info">🛡️ Нарушение безопасности или уважения → внеплановое последствие.</div></div>
+                ${!sc.skipped ? (() => {
+                  const skObj = SKILLS_CATALOG.find(x => x.id === sc.skillId);
+                  return `<div class="card col" style="gap:8px;border-color:var(--sky);background:var(--sky-soft);">
+                    <div class="row-between"><div class="h3">🌱 Договор №2: Новый навык</div><span class="badge-pill" style="background:var(--sky-solid);color:#FFF;">${sc.completedDays||0} / ${sc.targetDays||7} дн.</span></div>
+                    <div class="txt-info"><strong>${escapeHtml(getActiveSkillTitle())}</strong> — тренируем без штрафов и последствий!</div>
+                    ${skObj && skObj.kidSteps ? `<div class="col" style="gap:6px;">${skObj.kidSteps.map((st, idx) => `<div class="skill-step-row"><span class="skill-step-num">${idx+1}</span><span>${escapeHtml(st)}</span></div>`).join('')}</div>` : ''}
+                    <div class="txt-info">🏆 Особая награда за цель: <strong>${escapeHtml((sc.customRewardTitle||'').trim()||'Особая награда')}</strong></div>
+                    ${sc.selfieData ? `<img src="${sc.selfieData}" alt="Селфи договора по навыку" style="width:100%;height:170px;object-fit:cover;border-radius:16px;border:1.5px solid var(--border);" />` : (sc.signed ? `<div class="txt-muted" style="font-size:13px;">✍️ Подписано ${escapeHtml(formatHumanDate(sc.signedAt||todayStr()))}</div>` : `<div class="txt-muted" style="font-size:13px;">Ещё не подписано с родителем</div>`)}
+                  </div>`;
+                })() : `<div class="info-flat txt-muted" style="font-size:14px;">🌱 Договор №2 (новый навык) пока не подключён — его можно добавить вместе с родителем позже.</div>`}
                 <div class="card col" style="gap:6px;"><div class="h3">📸 Подписание</div>${state.routineContract.selfieData?`<img src="${state.routineContract.selfieData}" alt="Селфи" style="width:100%;height:180px;object-fit:cover;border-radius:16px;" />`:(state.routineContract.hasSelfie?`<div class="txt-muted" style="font-size:13px;">📸 Селфи загружается…</div>`:`<div class="txt-info txt-muted">${state.routineContract.signed ? 'Подписано именами ✓' : 'Пока не подписано'}</div>`)}</div>
               </div>`;
           }
@@ -3568,18 +3616,9 @@
             </div>
             <div class="card col mb-4"><div class="row-between"><div class="h3">🔔 Напоминания</div><button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">Проверить</button></div>${state.reminders.map(r => `<div class="info-flat row-between" style="padding:10px 12px;gap:8px;"><div style="flex:1;min-width:0;"><div class="fw-bold" style="font-size:14px;">${escapeHtml(r.title)}</div><input type="time" class="input input-sm mt-2" style="width:126px;padding:6px 10px;" value="${escapeHtml(r.time||'08:00')}" onchange="App.setRemTime('${r.id}',this.value)" /></div><button type="button" role="switch" aria-checked="${r.enabled}" onclick="App.toggleRem('${r.id}')" class="toggle-switch ${r.enabled?'on':''}" aria-label="Напоминание"><span class="toggle-knob"></span></button></div>`).join('')}</div>
             <div class="card col mb-4">
-              <div class="h3">📨 Каналы уведомлений (по желанию)</div>
-              <div class="txt-muted" style="font-size:13px;">Токен бота никогда не хранится в коде страницы — уведомления идут через бесплатный Google Apps Script или системные Web Push.</div>
+              <div class="h3">📱 Уведомления браузера</div>
               <div class="info-flat row-between" style="padding:10px 12px;">
-                <span class="fw-bold" style="font-size:14px;">🤖 Telegram-бот (@achivki_family_bot)</span>
-                <button type="button" role="switch" aria-checked="${!!state.notifSettings.tgEnabled}" onclick="App.toggleNotifChannel('tgEnabled')" class="toggle-switch ${state.notifSettings.tgEnabled?'on':''}" aria-label="Telegram"><span class="toggle-knob"></span></button>
-              </div>
-              ${state.notifSettings.tgEnabled ? `<div class="col" style="gap:8px;">
-                <input type="url" class="input input-sm" value="${escapeHtml(state.notifSettings.gasUrl||'')}" placeholder="URL Google Apps Script" onchange="App.setNotifField('gasUrl',this.value)" />
-                <input type="text" class="input input-sm" value="${escapeHtml(state.notifSettings.tgChatId||'')}" placeholder="Ваш Telegram chat_id" onchange="App.setNotifField('tgChatId',this.value)" />
-              </div>` : ''}
-              <div class="info-flat row-between" style="padding:10px 12px;">
-                <span class="fw-bold" style="font-size:14px;">📱 Системные Web Push (без Telegram)</span>
+                <span class="fw-bold" style="font-size:14px;">Системные Web Push (в Chrome / Safari)</span>
                 <button type="button" role="switch" aria-checked="${!!state.notifSettings.webPushEnabled}" onclick="App.enableWebPush()" class="toggle-switch ${state.notifSettings.webPushEnabled?'on':''}" aria-label="Web Push"><span class="toggle-knob"></span></button>
               </div>
             </div>`;
@@ -3605,6 +3644,7 @@
                 <button type="button" id="btn-cloud-push" onclick="App.pushFamilyToCloudUI()" class="btn btn-accent btn-full" ${cloudBusy?'disabled':''}>${cloudBusy?'Сохраняем…':'☁️ Сохранить сейчас'}</button>
                 <button type="button" id="btn-cloud-pull" onclick="App.pullFamilyFromCloudUI()" class="btn btn-soft btn-full btn-sm" ${cloudBusy?'disabled':''}>🔄 Подтянуть сейчас</button>
                 <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14px;padding:8px;">Войти по другому коду семьи</button>
+                <button type="button" onclick="App.openChildDeviceGuideModal()" class="btn btn-sky btn-full btn-sm">📲 Как установить на устройство ребёнка</button>
                 <button type="button" onclick="App.openFirestoreRulesModal()" class="btn-link" style="font-size:13.5px;padding:4px;">🛡️ Правила безопасности Firestore (Шаг 6)</button>
               </div>
             ` : `
@@ -3620,6 +3660,7 @@
         return `<h2 class="h2 mb-4">Ещё (Родитель)</h2><div class="col">
           <button type="button" onclick="App.setMore('inbox')" class="card row-between" style="text-align:left;${pending>0?'border-color:var(--setup);background:var(--setup-soft);':''}"><div class="row"><span style="font-size:24px;">📩</span><div><div class="fw-bold">Входящие от ребёнка</div><div class="txt-muted" style="font-size:13px;">${pending>0?`Ждут ответа: ${pending}`:'Новых заявок нет'}</div></div></div>${pending>0?`<span class="notif-badge">${pending}</span>`:`<span class="txt-muted fw-extra">→</span>`}</button>
           <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">🔑</span><div><div class="fw-bold">Код семьи</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${escapeHtml(state.familyCode)} · ${getShortSyncInfo().label || 'подключение'}`:'Создать для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Создать'}</span></button>
+          <button type="button" onclick="App.openChildDeviceGuideModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📲</span><div><div class="fw-bold">Установить на устройство ребёнка</div><div class="txt-muted" style="font-size:13px;">Инструкция для планшета/телефона без Telegram</div></div></div><span class="txt-muted fw-extra">→</span></button>
           <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
           <button type="button" onclick="App.openVacationModal(${!isVac})" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🏖️</span><div><div class="fw-bold">Режим отпуска</div><div class="txt-muted" style="font-size:13px;">${isVac?'Включён':'Выключен'}</div></div></div><span class="chip ${isVac?'active-sky':''}" style="padding:5px 10px;font-size:13px;">${isVac?'Вкл':'Выкл'}</span></button>
           <button type="button" onclick="App.editC1()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Редактировать Договор №1</span></div><span class="txt-muted fw-extra">→</span></button>
@@ -4185,8 +4226,8 @@
         setMore(s) { state.moreSection = s; saveState({ skipCloud: true }); render(); window.scrollTo(0,0); if (typeof flushPendingRemoteApply === 'function') setTimeout(flushPendingRemoteApply, 60); },
         setShopFilter(f) { state.shopFilter = f; render(); },
         goSignC1() { state.activeTab = 'edit_c1'; state.step = 's1_contract'; state.drafts.contractPage = 2; state.drafts.cameFromSignBanner = true; cameraMode = 'idle'; saveState({ skipCloud: true }); render(); },
-        editC1() { state.activeTab = 'edit_c1'; state.step = 's1_tasks'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
-        editC2() { state.activeTab = 'edit_c2'; state.step = 's2_skill'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
+        editC1() { window._achivkiEditBackup = JSON.stringify({ tasks: state.tasks, rewards: state.rewards, consequences: state.consequences, rules: state.rules, routineContract: state.routineContract, skillContract: state.skillContract }); state.activeTab = 'edit_c1'; state.step = 's1_tasks'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
+        editC2() { window._achivkiEditBackup = JSON.stringify({ tasks: state.tasks, rewards: state.rewards, consequences: state.consequences, rules: state.rules, routineContract: state.routineContract, skillContract: state.skillContract }); state.activeTab = 'edit_c2'; state.step = 's2_skill'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
         shiftDate(d) { state.selectedDate = shiftDateStr(state.selectedDate||todayStr(), d); saveState({ skipCloud: true }); render(); },
         toggleSkillToday(dStr) { const d = AchivkiAPI.getDayState(dStr); d.skillDone = !d.skillDone; if (d.skillDone) playGentleChime(); saveState(); render(); },
         shiftCal(d) { state.calendarMonth += d; if (state.calendarMonth < 0) { state.calendarMonth = 11; state.calendarYear--; } else if (state.calendarMonth > 11) { state.calendarMonth = 0; state.calendarYear++; } render(); },
@@ -4203,43 +4244,100 @@
           saveState({ fast: true }); playGentleChime(); launchConfetti(); render();
           showToast(`🌟 Навык «${title}» перенесён в рутину!`);
         },
-        pickQtActivity(title, mins) {
-          qtTimerActivity = title;
-          this.setQtTimerMinutes(mins || 10);
-          showToast(`⏱️ Выбрано: ${title}`);
+        openQtTimerModal(ideaId) {
+          const idea = QUALITY_TIME_IDEAS.find(x => x.id === ideaId) || QUALITY_TIME_IDEAS[0];
+          if (!idea) return;
+          const isSameActive = qtTimerActivity && qtTimerActivity.id === idea.id && (qtTimerRunning || qtTimerStarted);
+          if (!isSameActive) {
+            if (qtTimerId) { clearInterval(qtTimerId); qtTimerId = null; }
+            qtTimerActivity = idea;
+            qtTimerSelectedMin = idea.defaultMinutes || 15;
+            qtTimerRemainingSec = qtTimerSelectedMin * 60;
+            qtTimerRunning = false;
+            qtTimerStarted = false;
+          }
+          qtTimerModalOpen = true;
+          document.getElementById('modal-root').innerHTML = renderQtTimerModalHtml();
+        },
+        reopenQtTimerModal() {
+          if (!qtTimerActivity) return;
+          qtTimerModalOpen = true;
+          document.getElementById('modal-root').innerHTML = renderQtTimerModalHtml();
+        },
+        closeQtTimerModal() {
+          qtTimerModalOpen = false;
+          closeModal();
+          render();
+        },
+        refreshQtTimerModal() {
+          if (qtTimerModalOpen) {
+            document.getElementById('modal-root').innerHTML = renderQtTimerModalHtml();
+          }
+          render();
         },
         setQtTimerMinutes(mins) {
           if (qtTimerId) { clearInterval(qtTimerId); qtTimerId = null; }
           qtTimerRunning = false;
-          qtTimerRemainingSec = Math.max(60, Number(mins || 10) * 60);
-          updateQtTimerDOM(); render();
+          qtTimerStarted = false;
+          qtTimerSelectedMin = Math.max(1, Math.min(180, Math.round(Number(mins) || 15)));
+          qtTimerRemainingSec = qtTimerSelectedMin * 60;
+          this.refreshQtTimerModal();
+        },
+        adjQtTimerMinutes(delta) {
+          if (qtTimerId) { clearInterval(qtTimerId); qtTimerId = null; }
+          const curMin = qtTimerStarted ? Math.max(1, Math.round(qtTimerRemainingSec / 60)) : qtTimerSelectedMin;
+          const nextMin = Math.max(1, Math.min(180, curMin + delta));
+          qtTimerRunning = false;
+          qtTimerStarted = false;
+          qtTimerSelectedMin = nextMin;
+          qtTimerRemainingSec = nextMin * 60;
+          this.refreshQtTimerModal();
         },
         toggleQtTimer() {
           if (qtTimerRunning) {
             if (qtTimerId) { clearInterval(qtTimerId); qtTimerId = null; }
-            qtTimerRunning = false; render(); return;
+            qtTimerRunning = false;
+            this.refreshQtTimerModal();
+            return;
           }
-          if (qtTimerRemainingSec <= 0) qtTimerRemainingSec = 600;
+          if (qtTimerRemainingSec <= 0) qtTimerRemainingSec = (qtTimerSelectedMin || 15) * 60;
           qtTimerRunning = true;
+          qtTimerStarted = true;
           qtTimerEndAt = Date.now() + qtTimerRemainingSec * 1000;
           qtTimerId = setInterval(() => {
             qtTimerRemainingSec = Math.max(0, Math.round((qtTimerEndAt - Date.now()) / 1000));
             updateQtTimerDOM();
             if (qtTimerRemainingSec <= 0) {
-              clearInterval(qtTimerId); qtTimerId = null; qtTimerRunning = false;
-              playGentleChime(); launchConfetti(); showToast('🔔 Время вместе завершено! 💛'); render();
+              clearInterval(qtTimerId); qtTimerId = null;
+              qtTimerRunning = false; qtTimerStarted = false;
+              playGentleChime(); launchConfetti();
+              showToast('🔔 Время вместе завершено! 💛');
+              if (qtTimerModalOpen) {
+                qtTimerModalOpen = false;
+                closeModal();
+              }
+              render();
             }
           }, 500);
-          render();
+          this.refreshQtTimerModal();
         },
         resetQtTimer() {
           if (qtTimerId) { clearInterval(qtTimerId); qtTimerId = null; }
-          qtTimerRunning = false; qtTimerRemainingSec = 600; render();
+          qtTimerRunning = false;
+          qtTimerStarted = false;
+          qtTimerRemainingSec = (qtTimerSelectedMin || (qtTimerActivity && qtTimerActivity.defaultMinutes) || 15) * 60;
+          this.refreshQtTimerModal();
         },
         finishQtTimerNow() {
           if (qtTimerId) { clearInterval(qtTimerId); qtTimerId = null; }
-          qtTimerRunning = false; qtTimerRemainingSec = 0;
-          playGentleChime(); launchConfetti(); showToast('💛 Отличное время вместе!'); render();
+          qtTimerRunning = false;
+          qtTimerStarted = false;
+          qtTimerRemainingSec = 0;
+          qtTimerModalOpen = false;
+          closeModal();
+          playGentleChime(); launchConfetti();
+          showToast('💛 Отличное время вместе!');
+          render();
         },
         toggleNotifChannel(key) {
           if (!state.notifSettings) state.notifSettings = createInitialState().notifSettings;
@@ -4283,7 +4381,73 @@ service cloud.firestore {
 }`;
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">🛡️ Правила Firestore</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div><p class="txt-info txt-muted">Вставьте в Firebase Console → Firestore Database → Rules вместо тестового режима:</p><pre style="background:var(--surface-soft);padding:12px;border-radius:14px;font-size:12px;overflow-x:auto;margin:0;">${escapeHtml(rules)}</pre><button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm">Закрыть</button></div></div>`;
         },
-        testNotif() { playGentleChime(); showToast('🔔 Пора отметить дела и получить жетоны! 🪙'); },
+        sendTelegramNotif(text) {
+          const ns = state.notifSettings || {};
+          if (!ns.tgEnabled || !ns.gasUrl || !ns.tgChatId) return false;
+          try {
+            fetch(ns.gasUrl, {
+              method: 'POST', mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ chat_id: ns.tgChatId, text: String(text || '') })
+            }).catch(() => {});
+            return true;
+          } catch (e) { return false; }
+        },
+        testNotif() {
+          playGentleChime();
+          const sentTg = this.sendTelegramNotif('🔔 Тест из «Ачивок»: пора отметить дела и получить жетоны! 🪙');
+          if (state.notifSettings && state.notifSettings.webPushEnabled && 'Notification' in window && Notification.permission === 'granted') {
+            try { new Notification('Ачивки', { body: 'Пора отметить дела и получить жетоны! 🪙' }); } catch (e) {}
+          }
+          showToast(sentTg ? '🔔 Тест отправлен в Telegram-бот!' : '🔔 Пора отметить дела и получить жетоны! 🪙');
+        },
+        confirmExitEdit() {
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">Выйти без сохранения?</h3><p class="txt-info txt-muted">Изменения, которые вы успели внести в этом редактировании, не сохранятся.</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Остаться</button><button type="button" onclick="App.exitEditWithoutSaving()" class="btn btn-rose btn-sm">Выйти</button></div></div></div>`;
+        },
+        exitEditWithoutSaving() {
+          stopCamera(); cameraMode = 'idle';
+          if (window._achivkiEditBackup) {
+            try {
+              const b = JSON.parse(window._achivkiEditBackup);
+              state.tasks = b.tasks; state.rewards = b.rewards; state.consequences = b.consequences;
+              state.rules = b.rules; state.routineContract = b.routineContract; state.skillContract = b.skillContract;
+            } catch (e) {}
+            window._achivkiEditBackup = null;
+          }
+          state.activeTab = 'more'; state.moreSection = 'menu'; state.step = 'done';
+          closeModal(); saveState({ skipCloud: true }); render(); showToast('Изменения отменены');
+        },
+        openChildDeviceGuideModal() {
+          const siteUrl = 'https://jane4gorbunova.github.io/achivki/';
+          const code = state.familyCode || '';
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">📲 Установка на устройство ребёнка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="info-flat info-sky" style="font-size:14px;">Telegram ребёнку не нужен — «Ачивки» открываются в браузере и сохраняются иконкой на главный экран.</div>
+            <div class="card col" style="gap:8px;padding:12px;">
+              <div class="fw-bold" style="font-size:13.5px;">1. Откройте ссылку на планшете или телефоне ребёнка</div>
+              <div class="row-between" style="gap:8px;">
+                <code style="font-size:12.5px;word-break:break-all;color:var(--link-color);">${siteUrl}</code>
+                <button type="button" onclick="App.copySiteLink()" class="btn btn-soft btn-xs" style="flex-shrink:0;">📋</button>
+              </div>
+            </div>
+            <div class="card col" style="gap:6px;padding:12px;">
+              <div class="fw-bold" style="font-size:13.5px;">2. Вынесите иконку на главный экран</div>
+              <div class="txt-muted" style="font-size:13.5px;">• <strong>Android (Chrome):</strong> меню ⋮ справа сверху → «Добавить на главный экран» (или «Установить приложение»).</div>
+              <div class="txt-muted" style="font-size:13.5px;">• <strong>iPad / iPhone (Safari):</strong> кнопка «Поделиться» (квадрат со стрелкой) → «На экран „Домой“».</div>
+            </div>
+            <div class="card col" style="gap:8px;padding:12px;">
+              <div class="fw-bold" style="font-size:13.5px;">3. Войдите по вашему коду семьи</div>
+              <div class="txt-muted" style="font-size:13.5px;">Откройте новую иконку → «Начать» → «У нас уже есть код семьи» и введите:</div>
+              ${code ? `<div class="row-between" style="background:var(--setup-soft);padding:8px 12px;border-radius:12px;"><strong style="font-size:18px;letter-spacing:1.5px;color:var(--setup-text);font-family:ui-monospace,monospace;">${escapeHtml(code)}</strong><button type="button" onclick="App.copyFamilyCode()" class="btn btn-setup btn-xs">Скопировать</button></div>` : `<div class="info-flat info-amber" style="padding:8px 10px;font-size:13px;">Сначала создайте код в разделе «Ещё → Код семьи».</div>`}
+            </div>
+            <div class="card col" style="gap:6px;padding:12px;">
+              <div class="fw-bold" style="font-size:13.5px;">4. Включите режим «Ребёнок»</div>
+              <div class="txt-muted" style="font-size:13.5px;">На устройстве ребёнка переключите верхнюю кнопку на <strong>«Ребёнок»</strong>. Чтобы он не переключался обратно, задайте 4-значный PIN в «Ещё → PIN-код родителя».</div>
+            </div>
+            <button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm">Понятно</button>
+          </div></div>`;
+        },
+        copySiteLink() { copyTextSafe('https://jane4gorbunova.github.io/achivki/', 'Ссылка скопирована 📋'); },
 
         openBuyModal(id) {
           const r = state.rewards.find(x => x.id === id); if (!r) return;
@@ -4354,11 +4518,27 @@ service cloud.firestore {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">💡 Как работают жетоны</h3><div class="info-flat col" style="gap:6px;"><div><strong>✓ Сделано</strong> · <strong>○ Не сделано</strong> · <strong>— Не актуально</strong></div><div>Сделал почти всё — <strong>2 🪙</strong>, большую часть — <strong>1 🪙</strong>, меньше половины — <strong>последствие</strong> (заработанные жетоны не сгорают!). Огонёк 🔥 зажигается за 1–2 🪙.</div></div><button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm">Понятно!</button></div></div>`;
         },
         openSupport() {
-          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">💬 Поддержка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div><div class="grid-2"><a href="https://t.me/" target="_blank" rel="noopener noreferrer" class="btn btn-sky btn-sm">Telegram</a><a href="mailto:support@achivki.app" class="btn btn-soft btn-sm">Почта</a></div><textarea id="sup-msg" rows="3" class="input input-sm" placeholder="Опишите проблему или идею..."></textarea><button type="button" onclick="App.sendSupport()" class="btn btn-setup btn-full">Отправить</button></div></div>`;
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">💬 Поддержка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div><p class="txt-info txt-muted">Напишите идею, вопрос или проблему — сообщение сразу придёт автору приложения в Telegram.</p><input type="text" id="sup-contact" class="input input-sm" placeholder="Как с вами связаться (по желанию, @ник или имя)" /><textarea id="sup-msg" rows="4" class="input input-sm" placeholder="Опишите проблему или идею..."></textarea><button type="button" onclick="App.sendSupport()" class="btn btn-setup btn-full">Отправить ✉️</button></div></div>`;
         },
         sendSupport() {
-          if (!(document.getElementById('sup-msg')?.value||'').trim()) { showToast('Напишите пару слов'); return; }
-          closeModal(); showToast('Спасибо! Сообщение отправлено 💛');
+          const msg = (document.getElementById('sup-msg')?.value || '').trim();
+          const contact = (document.getElementById('sup-contact')?.value || '').trim();
+          if (!msg) { showToast('Напишите пару слов'); return; }
+          const lines = [
+            '💬 Новое сообщение из «Ачивок» (v' + APP_BUILD + '):',
+            '',
+            msg
+          ];
+          if (contact) lines.push('', '👤 Контакт: ' + contact);
+          if (state.familyCode) lines.push('🔑 Код семьи: ' + state.familyCode);
+          try {
+            fetch(SUPPORT_GAS_URL, {
+              method: 'POST', mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ chat_id: SUPPORT_CHAT_ID, text: lines.join('\n') })
+            }).catch(() => {});
+          } catch (e) {}
+          closeModal(); showToast('Спасибо! Сообщение отправлено автору 💛');
         },
         openResetModal() {
           const cloudNote = state.familyCode ? ` Данные в облаке по коду <strong>${escapeHtml(state.familyCode)}</strong> не удаляются — это устройство просто отключится от семьи.` : '';
