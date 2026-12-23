@@ -605,6 +605,7 @@
         const now = new Date();
         return {
           onboardingDone: false, quickStartMode: false, role: 'parent',
+          familyCode: '', lastCloudSyncAt: null,
           parentPin: { enabled: false, code: '', secretQuestion: SECRET_QUESTIONS[0], secretAnswer: '' },
           rewardRequests: [], proposals: [],
           step: 'intro', introSlide: 0, activeTab: 'today', moreSection: 'menu',
@@ -647,12 +648,19 @@
             state.rewardRequests = Array.isArray(p.rewardRequests) ? p.rewardRequests : [];
             state.proposals = Array.isArray(p.proposals) ? p.proposals : [];
             state.role = p.role === 'child' ? 'child' : 'parent';
+            state.familyCode = typeof p.familyCode === 'string' ? p.familyCode : '';
+            state.lastCloudSyncAt = typeof p.lastCloudSyncAt === 'string' ? p.lastCloudSyncAt : null;
             state.drafts = { ...createInitialState().drafts, ...(p.drafts || {}) };
           }
         }
       } catch (e) { state = createInitialState(); }
 
-      function saveState() { try { safeStorage.set(STORAGE_KEY, JSON.stringify(state)); } catch (e) {} }
+      function saveState(opts) {
+        try { safeStorage.set(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        if ((!opts || !opts.skipCloud) && typeof scheduleCloudPush === 'function') {
+          scheduleCloudPush();
+        }
+      }
 
       let activeCameraStream = null, cameraMode = 'idle', pinPromptDismissed = false, pinEntryBuffer = '', pinKeyListener = null;
 
@@ -694,12 +702,29 @@
         }
       }
 
-      function copyTextSafe(text) {
+      function copyTextSafe(text, okMsg) {
+        const msg = okMsg || 'Текст договора скопирован 📋';
         try {
           const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-          document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-          showToast('Текст договора скопирован 📋');
-        } catch (e) { showToast('Не удалось скопировать'); }
+          document.body.appendChild(ta); ta.select();
+          const copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+          if (copied) { showToast(msg); return; }
+        } catch (e) {}
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => showToast('Не удалось скопировать'));
+        } else {
+          showToast('Не удалось скопировать');
+        }
+      }
+
+      function formatSyncTime(iso) {
+        if (!iso) return '';
+        try {
+          const dt = new Date(iso);
+          if (isNaN(dt.getTime())) return '';
+          return `${dt.getDate()} ${MONTHS_GEN[dt.getMonth()]}, ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+        } catch (e) { return ''; }
       }
 
       const getSelectedTasks = () => state.tasks.filter(t => t.selected);
@@ -1063,9 +1088,697 @@
           if (patch && patch.theme) state.theme = { ...state.theme, ...patch.theme };
           saveState(); applyTheme(); render(); return state;
         },
-        resetAll() { stopCamera(); safeStorage.remove(STORAGE_KEY); state = createInitialState(); applyTheme(); render(); return true; }
+        resetAll() {
+          stopCamera();
+          if (typeof resetCloudSession === 'function') resetCloudSession();
+          safeStorage.remove(STORAGE_KEY);
+          state = createInitialState();
+          if (typeof syncBaselinePayload === 'function') syncBaselinePayload();
+          applyTheme(); render(); return true;
+        }
       };
       window.AchivkiAPI = AchivkiAPI;
+
+      // =======================================================================
+      // ОБЛАЧНЫЙ МОСТ FIREBASE (ШАГИ 2–4: ПОДКЛЮЧЕНИЕ, КОД СЕМЬИ, ЖИВАЯ СИНХРОНИЗАЦИЯ)
+      // =======================================================================
+      const FIREBASE_CONFIG = {
+        apiKey: "AIzaSyB3Htr4-Iqo-fWFZoGK0roHCF-QHeLTOMQ",
+        authDomain: "achivki-b6b5a.firebaseapp.com",
+        projectId: "achivki-b6b5a",
+        storageBucket: "achivki-b6b5a.firebasestorage.app",
+        messagingSenderId: "351807834750",
+        appId: "1:351807834750:web:ff5430840fc47d0b8d262f",
+        measurementId: "G-HTXKG7M71F"
+      };
+      const FIREBASE_SDK_VER = '10.14.1';
+      const FIREBASE_APP_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}/firebase-app-compat.js`;
+      const FIREBASE_FS_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}/firebase-firestore-compat.js`;
+      const CLIENT_ID_KEY = 'achivki_client_id_v1';
+      const DIRTY_KEY = 'achivki_cloud_dirty_v1';
+      const SYNC_DEBOUNCE_MS = 700;
+      const REALTIME_TOAST_COOLDOWN_MS = 3500;
+      const MAX_DOC_BYTES = 950000;
+      const DEVICE_ONLY_KEYS = ['drafts', 'introSlide', 'activeTab', 'moreSection', 'shopFilter', 'qtFilter', 'selectedDate', 'calendarYear', 'calendarMonth', 'role', 'lastCloudSyncAt', 'step'];
+
+      const AchivkiCloud = (function () {
+        let db = null;
+        let status = 'idle'; // 'idle' | 'loading' | 'ready' | 'offline' | 'error'
+        let lastError = null;
+        let lastSyncAt = null;
+        let initPromise = null;
+        let activeSubCode = '';
+        let activeUnsub = null;
+        const listeners = [];
+
+        function getClientId() {
+          let cid = safeStorage.get(CLIENT_ID_KEY);
+          if (!cid) {
+            cid = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+            safeStorage.set(CLIENT_ID_KEY, cid);
+          }
+          return cid;
+        }
+
+        function setStatus(next, errMsg) {
+          status = next;
+          lastError = errMsg || null;
+          listeners.slice().forEach(fn => {
+            try { fn({ status, lastError, lastSyncAt }); } catch (e) {}
+          });
+        }
+
+        function loadScript(url, timeoutMs) {
+          return new Promise((resolve, reject) => {
+            const existing = document.querySelector(`script[data-achivki-sdk="${url}"]`);
+            if (existing && existing.getAttribute('data-loaded') === '1') { resolve(); return; }
+            const sc = document.createElement('script');
+            sc.src = url;
+            sc.async = true;
+            sc.setAttribute('data-achivki-sdk', url);
+            let done = false;
+            const timer = setTimeout(() => {
+              if (done) return;
+              done = true;
+              reject(new Error('sdk_timeout'));
+            }, timeoutMs || 15000);
+            sc.onload = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              sc.setAttribute('data-loaded', '1');
+              resolve();
+            };
+            sc.onerror = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              reject(new Error('sdk_load_failed'));
+            };
+            document.head.appendChild(sc);
+          });
+        }
+
+        function normalizeFamilyCode(raw) {
+          const cyrMap = { 'А':'A','В':'B','С':'C','Е':'E','Н':'H','К':'K','М':'M','О':'O','Р':'P','Т':'T','Х':'X' };
+          let s = String(raw || '').toUpperCase().split('').map(ch => cyrMap[ch] || ch).join('');
+          s = s.replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+          if (/^ACH[A-Z0-9]{6}$/.test(s)) s = 'ACH-' + s.slice(3);
+          return s;
+        }
+
+        function humanError(err) {
+          const s = String(err || '');
+          if (!s) return 'Не удалось связаться с облаком';
+          if (s.includes('no_network') || s.includes('unavailable') || s.includes('offline')) return 'Нет интернета — данные остались на устройстве';
+          if (s.includes('sdk_load_failed') || s.includes('sdk_timeout')) return 'Не удалось загрузить облако — проверьте интернет';
+          if (s.includes('permission-denied')) return 'Доступ к базе отклонён — проверьте правила Firestore';
+          if (s.includes('payload_too_large')) return 'Данные семьи слишком большие (возможно, из-за большого фото договора)';
+          if (s.includes('invalid_code')) return 'Проверьте формат кода (например, ACH-4K7M2P)';
+          if (s.includes('not_ready')) return 'Облако ещё подключается — попробуйте через пару секунд';
+          return 'Ошибка облака: ' + s;
+        }
+
+        function generateFamilyCode() {
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          let part = '';
+          for (let i = 0; i < 6; i++) {
+            part += chars.charAt(Math.floor(Math.random() * chars.length));
+          }
+          return 'ACH-' + part;
+        }
+
+        function buildCloudPayload(srcState) {
+          const src = srcState || state;
+          const out = {};
+          Object.keys(src).forEach(k => {
+            if (DEVICE_ONLY_KEYS.indexOf(k) === -1) out[k] = src[k];
+          });
+          return JSON.parse(JSON.stringify(out));
+        }
+
+        function utf8Bytes(str) {
+          try { return new Blob([str]).size; } catch (e) { return str.length * 2; }
+        }
+
+        function init() {
+          if (status === 'ready' && db) return Promise.resolve({ ok: true, status });
+          if (initPromise) return initPromise;
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setStatus('offline', 'no_network');
+            return Promise.resolve({ ok: false, status, error: lastError });
+          }
+          setStatus('loading', null);
+          initPromise = loadScript(FIREBASE_APP_URL, 15000)
+            .then(() => loadScript(FIREBASE_FS_URL, 15000))
+            .then(() => {
+              if (!window.firebase || typeof window.firebase.initializeApp !== 'function' || typeof window.firebase.firestore !== 'function') {
+                throw new Error('firebase_global_missing');
+              }
+              if (!window.firebase.apps || window.firebase.apps.length === 0) {
+                window.firebase.initializeApp(FIREBASE_CONFIG);
+              }
+              db = window.firebase.firestore();
+              setStatus('ready', null);
+              return { ok: true, status };
+            })
+            .catch(err => {
+              const msg = err && err.message ? err.message : String(err);
+              initPromise = null;
+              setStatus(msg === 'sdk_load_failed' || msg === 'sdk_timeout' ? 'offline' : 'error', msg);
+              return { ok: false, status, error: msg };
+            });
+          return initPromise;
+        }
+
+        function saveFamily(code, customState) {
+          const norm = normalizeFamilyCode(code);
+          if (!norm) return Promise.resolve({ ok: false, error: 'invalid_code' });
+          if (status !== 'ready' || !db) return Promise.resolve({ ok: false, error: 'not_ready' });
+          let payload;
+          try {
+            payload = buildCloudPayload(customState || state);
+            if (utf8Bytes(JSON.stringify(payload)) > MAX_DOC_BYTES) {
+              return Promise.resolve({ ok: false, error: 'payload_too_large' });
+            }
+          } catch (e) {
+            return Promise.resolve({ ok: false, error: 'serialize_failed' });
+          }
+          return db.collection('families').doc(norm).set({
+            state: payload,
+            updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
+            updatedBy: getClientId(),
+            schemaVersion: 1
+          }, { merge: true }).then(() => {
+            lastSyncAt = new Date().toISOString();
+            setStatus('ready', null);
+            return { ok: true, code: norm, updatedAt: lastSyncAt };
+          }).catch(err => {
+            const msg = err && err.message ? err.message : String(err);
+            const isOff = msg.includes('unavailable') || msg.includes('offline') || msg.includes('no_network') || msg.includes('network');
+            setStatus(isOff ? 'offline' : 'error', msg);
+            return { ok: false, error: msg };
+          });
+        }
+
+        function unsubscribe() {
+          if (typeof activeUnsub === 'function') {
+            try { activeUnsub(); } catch (e) {}
+          }
+          activeUnsub = null;
+          activeSubCode = '';
+        }
+
+        function subscribeFamily(code, onData, onError) {
+          const norm = normalizeFamilyCode(code);
+          if (!norm || status !== 'ready' || !db) return false;
+          if (activeSubCode === norm && typeof activeUnsub === 'function') return true;
+          unsubscribe();
+          activeSubCode = norm;
+          activeUnsub = db.collection('families').doc(norm).onSnapshot(
+            { includeMetadataChanges: false },
+            snap => {
+              if (!snap) return;
+              lastSyncAt = new Date().toISOString();
+              setStatus('ready', null);
+              if (typeof onData === 'function') {
+                onData({
+                  exists: !!snap.exists,
+                  hasPendingWrites: !!(snap.metadata && snap.metadata.hasPendingWrites),
+                  data: snap.exists ? snap.data() : null
+                });
+              }
+            },
+            err => {
+              const msg = err && err.message ? err.message : String(err);
+              const isOff = msg.includes('unavailable') || msg.includes('offline') || msg.includes('no_network') || msg.includes('network');
+              unsubscribe();
+              setStatus(isOff ? 'offline' : 'error', msg);
+              if (typeof onError === 'function') onError(msg);
+            }
+          );
+          return true;
+        }
+
+        function loadFamily(code) {
+          const norm = normalizeFamilyCode(code);
+          if (!norm) return Promise.resolve({ ok: false, error: 'invalid_code' });
+          if (status !== 'ready' || !db) return Promise.resolve({ ok: false, error: 'not_ready' });
+          return db.collection('families').doc(norm).get().then(snap => {
+            if (!snap.exists) return { ok: true, exists: false, data: null };
+            lastSyncAt = new Date().toISOString();
+            setStatus('ready', null);
+            return { ok: true, exists: true, data: snap.data() };
+          }).catch(err => {
+            const msg = err && err.message ? err.message : String(err);
+            lastError = msg;
+            return { ok: false, error: msg };
+          });
+        }
+
+        return {
+          init,
+          getStatus: () => status,
+          getLastError: () => lastError,
+          getLastSyncAt: () => lastSyncAt,
+          getClientId,
+          getProjectId: () => FIREBASE_CONFIG.projectId,
+          isReady: () => status === 'ready' && !!db,
+          normalizeFamilyCode,
+          generateFamilyCode,
+          buildCloudPayload,
+          humanError,
+          saveFamily,
+          loadFamily,
+          subscribeFamily,
+          unsubscribe,
+          getSubscribedCode: () => activeSubCode,
+          isSubscribed: () => !!activeSubCode && typeof activeUnsub === 'function',
+          onStatusChange(fn) {
+            if (typeof fn !== 'function') return () => {};
+            listeners.push(fn);
+            return () => {
+              const i = listeners.indexOf(fn);
+              if (i !== -1) listeners.splice(i, 1);
+            };
+          }
+        };
+      })();
+      window.AchivkiCloud = AchivkiCloud;
+
+      let cloudBusy = false;
+      let applyingRemote = false;
+      let pushTimer = null;
+      let pushInFlight = false;
+      let pushQueued = false;
+      let lastSyncedPayloadStr = '';
+      let pendingRemoteApply = null;
+      let lastRealtimeToastAt = 0;
+      let liveSyncState = 'off'; // 'off' | 'connecting' | 'live' | 'saving' | 'pending_offline' | 'error'
+      let lastLiveError = '';
+      let cloudEventsBound = false;
+
+      function canonicalJson(val) {
+        if (val === null || typeof val !== 'object') return JSON.stringify(val);
+        if (Array.isArray(val)) return '[' + val.map(x => x === undefined ? 'null' : canonicalJson(x)).join(',') + ']';
+        const keys = Object.keys(val).filter(k => val[k] !== undefined).sort();
+        return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';
+      }
+
+      function getCanonicalPayloadStr(srcState) {
+        try {
+          return canonicalJson(AchivkiCloud.buildCloudPayload(srcState || state));
+        } catch (e) { return ''; }
+      }
+
+      function syncBaselinePayload() {
+        lastSyncedPayloadStr = getCanonicalPayloadStr(state);
+      }
+
+      function isDirty() {
+        return safeStorage.get(DIRTY_KEY) === '1';
+      }
+
+      function setDirtyFlag(flag) {
+        if (flag) safeStorage.set(DIRTY_KEY, '1');
+        else safeStorage.remove(DIRTY_KEY);
+      }
+
+      function clearPushTimer() {
+        if (pushTimer) {
+          clearTimeout(pushTimer);
+          pushTimer = null;
+        }
+      }
+
+      function getLiveStatusText() {
+        if (!state.familyCode) return '⚪ Код семьи не создан';
+        if (liveSyncState === 'live') return '🟢 Автосинхронизация включена';
+        if (liveSyncState === 'saving') return '🟡 Сохраняем изменения…';
+        if (liveSyncState === 'connecting') return '🟡 Подключаем облако…';
+        if (liveSyncState === 'pending_offline') return '⚪ Офлайн — сохранено на устройстве, отправим при появлении сети';
+        if (liveSyncState === 'error') return '🔴 ' + AchivkiCloud.humanError(lastLiveError);
+        return '⚪ Ожидание подключения…';
+      }
+
+      function updateCloudStatusDOM() {
+        const el = document.getElementById('cloud-live-status');
+        if (el) el.textContent = getLiveStatusText();
+        const tsEl = document.getElementById('cloud-last-sync-txt');
+        if (tsEl) {
+          const syncedTxt = state.lastCloudSyncAt ? formatSyncTime(state.lastCloudSyncAt) : '';
+          tsEl.textContent = syncedTxt ? `Последний обмен: ${syncedTxt}` : 'Ещё не обменивалось с облаком с этого устройства';
+        }
+        const menuSub = document.getElementById('cloud-menu-sub');
+        if (menuSub && state.familyCode) {
+          const shortSt = liveSyncState === 'live' ? '🟢 онлайн' : liveSyncState === 'pending_offline' ? '⚪ офлайн' : liveSyncState === 'saving' ? '🟡 сохраняем' : liveSyncState === 'error' ? '🔴 ошибка' : 'подключение';
+          menuSub.textContent = `${state.familyCode} · ${shortSt}`;
+        }
+      }
+
+      function setLiveSyncState(next, errMsg) {
+        liveSyncState = next;
+        if (errMsg !== undefined) lastLiveError = errMsg || '';
+        updateCloudStatusDOM();
+      }
+
+      function isUiBusyForRemoteApply() {
+        try {
+          const ae = document.activeElement;
+          if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return true;
+          const modalRoot = document.getElementById('modal-root');
+          if (modalRoot && modalRoot.innerHTML.trim() !== '') return true;
+          if (cameraMode === 'live') return true;
+          if (state.activeTab === 'edit_c1' || state.activeTab === 'edit_c2') return true;
+        } catch (e) {}
+        return false;
+      }
+
+      function applyCloudState(remoteState, code, opts) {
+        if (!remoteState || typeof remoteState !== 'object') return false;
+        const navigateHome = !opts || opts.navigateHome !== false;
+        const fromRealtime = !!(opts && opts.fromRealtime);
+        const base = createInitialState();
+        const localKeep = {};
+        DEVICE_ONLY_KEYS.forEach(k => { localKeep[k] = state[k]; });
+        const merged = { ...base, ...remoteState };
+        merged.profile = { ...base.profile, ...(remoteState.profile || {}) };
+        merged.rules = { ...base.rules, ...(remoteState.rules || {}) };
+        merged.routineContract = { ...base.routineContract, ...(remoteState.routineContract || {}) };
+        merged.skillContract = { ...base.skillContract, ...(remoteState.skillContract || {}) };
+        merged.theme = { ...base.theme, ...(remoteState.theme || {}) };
+        merged.vacation = { ...base.vacation, ...(remoteState.vacation || {}) };
+        merged.parentPin = { ...base.parentPin, ...(remoteState.parentPin || {}) };
+        merged.tasks = Array.isArray(remoteState.tasks) ? remoteState.tasks : base.tasks;
+        merged.rewards = Array.isArray(remoteState.rewards) ? remoteState.rewards : base.rewards;
+        merged.consequences = Array.isArray(remoteState.consequences) ? remoteState.consequences : base.consequences;
+        merged.reminders = Array.isArray(remoteState.reminders) ? remoteState.reminders : base.reminders;
+        merged.rewardRequests = Array.isArray(remoteState.rewardRequests) ? remoteState.rewardRequests : [];
+        merged.proposals = Array.isArray(remoteState.proposals) ? remoteState.proposals : [];
+        merged.history = Array.isArray(remoteState.history) ? remoteState.history : [];
+        merged.days = (remoteState.days && typeof remoteState.days === 'object') ? remoteState.days : {};
+        merged.claimedMedals = (remoteState.claimedMedals && typeof remoteState.claimedMedals === 'object') ? remoteState.claimedMedals : {};
+        DEVICE_ONLY_KEYS.forEach(k => {
+          if (k !== 'lastCloudSyncAt' && localKeep[k] !== undefined) merged[k] = localKeep[k];
+        });
+        merged.familyCode = AchivkiCloud.normalizeFamilyCode(code || remoteState.familyCode || '');
+        merged.lastCloudSyncAt = new Date().toISOString();
+        if (navigateHome && merged.onboardingDone) {
+          merged.activeTab = 'today';
+          merged.moreSection = 'menu';
+        }
+        applyingRemote = true;
+        try {
+          state = merged;
+          syncBaselinePayload();
+          saveState({ skipCloud: true });
+          applyTheme();
+          if (navigateHome && typeof window.dismissSplash === 'function') window.dismissSplash(true);
+          render();
+          if (fromRealtime) {
+            const nowMs = Date.now();
+            if (nowMs - lastRealtimeToastAt >= REALTIME_TOAST_COOLDOWN_MS) {
+              lastRealtimeToastAt = nowMs;
+              showToast('🔄 Обновлено с другого устройства');
+            }
+          }
+        } finally {
+          applyingRemote = false;
+        }
+        return true;
+      }
+
+      function flushPendingRemoteApply() {
+        if (!pendingRemoteApply) return;
+        if (isUiBusyForRemoteApply()) return;
+        if (isDirty() || pushInFlight || pushTimer) {
+          pendingRemoteApply = null;
+          return;
+        }
+        const snap = pendingRemoteApply;
+        pendingRemoteApply = null;
+        if (!state.familyCode || snap.code !== state.familyCode) return;
+        if (getCanonicalPayloadStr(snap.state) === getCanonicalPayloadStr(state)) return;
+        applyCloudState(snap.state, snap.code, { navigateHome: false, fromRealtime: true });
+      }
+
+      function scheduleCloudPush(delayMs) {
+        if (applyingRemote || !state.familyCode) return;
+        const curStr = getCanonicalPayloadStr(state);
+        if (!curStr || curStr === lastSyncedPayloadStr) return;
+        setDirtyFlag(true);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          clearPushTimer();
+          setLiveSyncState('pending_offline', 'no_network');
+          return;
+        }
+        setLiveSyncState('saving', '');
+        clearPushTimer();
+        pushTimer = setTimeout(() => {
+          pushTimer = null;
+          flushCloudPush();
+        }, typeof delayMs === 'number' ? delayMs : SYNC_DEBOUNCE_MS);
+      }
+
+      function flushCloudPush(opts) {
+        const force = !!(opts && opts.force);
+        clearPushTimer();
+        if (applyingRemote || !state.familyCode) {
+          return Promise.resolve({ ok: false, skipped: true });
+        }
+        if (pushInFlight) {
+          pushQueued = true;
+          return Promise.resolve({ ok: true, queued: true });
+        }
+        const curStr = getCanonicalPayloadStr(state);
+        if (!force && !isDirty() && curStr === lastSyncedPayloadStr) {
+          subscribeToCurrentFamily();
+          return Promise.resolve({ ok: true, code: state.familyCode, unchanged: true, updatedAt: state.lastCloudSyncAt });
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setDirtyFlag(true);
+          setLiveSyncState('pending_offline', 'no_network');
+          return Promise.resolve({ ok: false, code: state.familyCode, error: 'no_network', message: AchivkiCloud.humanError('no_network') });
+        }
+        const sentCode = state.familyCode;
+        const sentStr = curStr;
+        pushInFlight = true;
+        pushQueued = false;
+        setLiveSyncState('saving', '');
+        return AchivkiCloud.init().then(initRes => {
+          if (state.familyCode !== sentCode) {
+            pushInFlight = false;
+            return { ok: false, cancelled: true };
+          }
+          if (!initRes || !initRes.ok) {
+            const err = (initRes && initRes.error) || 'not_ready';
+            pushInFlight = false;
+            const isOff = err.includes('no_network') || err.includes('sdk_load_failed') || err.includes('sdk_timeout') || err.includes('offline');
+            setDirtyFlag(true);
+            setLiveSyncState(isOff ? 'pending_offline' : 'error', err);
+            return { ok: false, code: sentCode, error: err, message: AchivkiCloud.humanError(err) };
+          }
+          return AchivkiCloud.saveFamily(sentCode, state).then(res => {
+            pushInFlight = false;
+            if (state.familyCode !== sentCode) return res;
+            if (res && res.ok) {
+              lastSyncedPayloadStr = sentStr;
+              state.lastCloudSyncAt = res.updatedAt || new Date().toISOString();
+              saveState({ skipCloud: true });
+              const changedDuringFlight = pushQueued || getCanonicalPayloadStr(state) !== sentStr;
+              pushQueued = false;
+              if (changedDuringFlight) {
+                setDirtyFlag(true);
+                scheduleCloudPush(250);
+              } else {
+                setDirtyFlag(false);
+                subscribeToCurrentFamily();
+                setLiveSyncState(AchivkiCloud.isSubscribed() ? 'live' : 'connecting', '');
+              }
+              return { ok: true, code: res.code, updatedAt: state.lastCloudSyncAt };
+            }
+            const err = (res && res.error) || 'save_failed';
+            const isOff = err.includes('no_network') || err.includes('unavailable') || err.includes('offline') || err.includes('network');
+            setDirtyFlag(true);
+            pushQueued = false;
+            setLiveSyncState(isOff ? 'pending_offline' : 'error', err);
+            return { ok: false, code: sentCode, error: err, message: AchivkiCloud.humanError(err) };
+          });
+        }).catch(err => {
+          pushInFlight = false;
+          pushQueued = false;
+          const msg = err && err.message ? err.message : String(err);
+          setDirtyFlag(true);
+          setLiveSyncState('error', msg);
+          return { ok: false, code: sentCode, error: msg, message: AchivkiCloud.humanError(msg) };
+        });
+      }
+
+      function handleRemoteSnapshot(code, snap) {
+        if (!state.familyCode || state.familyCode !== code) return;
+        if (!snap || snap.hasPendingWrites) return;
+        if (!snap.exists || !snap.data || !snap.data.state) {
+          setLiveSyncState('live', '');
+          return;
+        }
+        if (snap.data.updatedBy && snap.data.updatedBy === AchivkiCloud.getClientId()) {
+          if (!isDirty() && !pushInFlight) setLiveSyncState('live', '');
+          return;
+        }
+        if (isDirty() || pushInFlight || pushTimer) {
+          flushCloudPush();
+          return;
+        }
+        const remoteStr = getCanonicalPayloadStr(snap.data.state);
+        const localStr = getCanonicalPayloadStr(state);
+        if (!remoteStr || remoteStr === localStr) {
+          lastSyncedPayloadStr = localStr;
+          setLiveSyncState('live', '');
+          return;
+        }
+        if (isUiBusyForRemoteApply()) {
+          pendingRemoteApply = { state: snap.data.state, code };
+          setLiveSyncState('live', '');
+          return;
+        }
+        pendingRemoteApply = null;
+        setLiveSyncState('live', '');
+        applyCloudState(snap.data.state, code, { navigateHome: false, fromRealtime: true });
+      }
+
+      function subscribeToCurrentFamily() {
+        if (!state.familyCode) {
+          AchivkiCloud.unsubscribe();
+          setLiveSyncState('off', '');
+          return Promise.resolve(false);
+        }
+        const code = state.familyCode;
+        if (AchivkiCloud.isSubscribed() && AchivkiCloud.getSubscribedCode() === code) {
+          if (!isDirty() && !pushInFlight) setLiveSyncState('live', '');
+          return Promise.resolve(true);
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setLiveSyncState('pending_offline', 'no_network');
+          return Promise.resolve(false);
+        }
+        setLiveSyncState(isDirty() || pushInFlight ? 'saving' : 'connecting', '');
+        return AchivkiCloud.init().then(initRes => {
+          if (!state.familyCode || state.familyCode !== code) return false;
+          if (!initRes || !initRes.ok) {
+            const err = (initRes && initRes.error) || 'not_ready';
+            const isOff = err.includes('no_network') || err.includes('sdk_load_failed') || err.includes('sdk_timeout') || err.includes('offline');
+            setLiveSyncState(isOff ? 'pending_offline' : 'error', err);
+            return false;
+          }
+          const ok = AchivkiCloud.subscribeFamily(
+            code,
+            snap => handleRemoteSnapshot(code, snap),
+            errMsg => {
+              if (!state.familyCode || state.familyCode !== code) return;
+              const isOff = String(errMsg || '').includes('unavailable') || String(errMsg || '').includes('offline') || String(errMsg || '').includes('network');
+              setLiveSyncState(isOff ? 'pending_offline' : 'error', errMsg);
+            }
+          );
+          if (ok && !isDirty() && !pushInFlight) setLiveSyncState('live', '');
+          return ok;
+        });
+      }
+
+      function resetCloudSession() {
+        clearPushTimer();
+        pushInFlight = false;
+        pushQueued = false;
+        pendingRemoteApply = null;
+        lastSyncedPayloadStr = '';
+        setDirtyFlag(false);
+        AchivkiCloud.unsubscribe();
+        setLiveSyncState('off', '');
+      }
+
+      function bindCloudLifecycleEvents() {
+        if (cloudEventsBound) return;
+        cloudEventsBound = true;
+        window.addEventListener('online', () => {
+          if (!state.familyCode) return;
+          if (isDirty()) flushCloudPush();
+          else subscribeToCurrentFamily();
+        });
+        window.addEventListener('offline', () => {
+          if (!state.familyCode) return;
+          setLiveSyncState('pending_offline', 'no_network');
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible' || !state.familyCode) return;
+          if (isDirty()) flushCloudPush();
+          else subscribeToCurrentFamily();
+        });
+        document.addEventListener('focusout', () => {
+          if (!pendingRemoteApply) return;
+          setTimeout(flushPendingRemoteApply, 140);
+        });
+      }
+
+      function startCloudLifecycle() {
+        bindCloudLifecycleEvents();
+        if (!state.familyCode) {
+          AchivkiCloud.init();
+          return;
+        }
+        if (isDirty()) {
+          flushCloudPush().then(() => { subscribeToCurrentFamily(); });
+        } else {
+          subscribeToCurrentFamily();
+        }
+      }
+
+      AchivkiAPI.ensureFamilyCode = function () {
+        if (!state.familyCode) {
+          state.familyCode = AchivkiCloud.generateFamilyCode();
+          saveState({ skipCloud: true });
+        }
+        return state.familyCode;
+      };
+
+      AchivkiAPI.pushFamilyToCloud = function () {
+        this.ensureFamilyCode();
+        setDirtyFlag(true);
+        return flushCloudPush({ force: true });
+      };
+
+      AchivkiAPI.joinFamilyByCode = function (rawCode, opts) {
+        const norm = AchivkiCloud.normalizeFamilyCode(rawCode);
+        const navigateHome = !opts || opts.navigateHome !== false;
+        if (!norm || norm.length < 6) {
+          return Promise.resolve({ ok: false, exists: false, code: norm, error: 'invalid_code', message: 'Введите код вида ACH-4K7M2P' });
+        }
+        return AchivkiCloud.init().then(initRes => {
+          if (!initRes || !initRes.ok) {
+            const err = (initRes && initRes.error) || 'not_ready';
+            return { ok: false, exists: false, code: norm, error: err, message: AchivkiCloud.humanError(err) };
+          }
+          return AchivkiCloud.loadFamily(norm).then(res => {
+            if (!res || !res.ok) {
+              const err = (res && res.error) || 'load_failed';
+              return { ok: false, exists: false, code: norm, error: err, message: AchivkiCloud.humanError(err) };
+            }
+            if (!res.exists || !res.data || !res.data.state) {
+              return { ok: true, exists: false, code: norm, message: 'Семья с таким кодом не найдена' };
+            }
+            clearPushTimer();
+            pushQueued = false;
+            pendingRemoteApply = null;
+            setDirtyFlag(false);
+            AchivkiCloud.unsubscribe();
+            applyCloudState(res.data.state, norm, { navigateHome, fromRealtime: false });
+            subscribeToCurrentFamily();
+            return { ok: true, exists: true, code: norm };
+          });
+        });
+      };
+
+      AchivkiCloud.getLiveSyncState = () => liveSyncState;
+      AchivkiCloud.flushPush = flushCloudPush;
+
 
       // =======================================================================
       // КАРУСЕЛЬ СО СМАХИВАНИЕМ
@@ -1146,6 +1859,9 @@
               <div>
                 <div class="slide-dots">${[0,1,2].map(i => `<button type="button" onclick="App.setSlide(${i})" class="slide-dot ${idx===i?'active':''}" aria-label="Слайд ${i+1}"></button>`).join('')}</div>
                 <button type="button" onclick="App.nextSlide()" class="btn btn-setup btn-full">${idx < 2 ? 'Далее →' : 'Начать настройку →'}</button>
+                <div style="text-align:center;margin-top:8px;">
+                  <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14.5px;text-decoration:underline;text-underline-offset:3px;">У нас уже есть код семьи</button>
+                </div>
               </div>
             </div>`;
         }
@@ -1773,10 +2489,41 @@
             <div class="card col mb-4"><div class="h3">🌗 Тема оформления</div><div class="grid-3">${[['light','☀️ День'],['night','🌙 Ночь'],['auto','🌗 Авто']].map(([m,l]) => `<button type="button" onclick="AchivkiAPI.updateSettings({theme:{mode:'${m}'}})" class="chip ${state.theme.mode===m?'active-setup':''}" style="text-align:center;">${l}</button>`).join('')}</div></div>
             <div class="card col mb-4"><div class="row-between"><div class="h3">🔔 Напоминания</div><button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">Проверить</button></div>${state.reminders.map(r => `<div class="info-flat row-between" style="padding:10px 12px;"><span class="fw-bold" style="font-size:14px;">${escapeHtml(r.title)} (${r.time})</span><button type="button" onclick="App.toggleRem('${r.id}')" class="chip ${r.enabled?'active-setup':''}" style="padding:4px 10px;font-size:12.5px;">${r.enabled?'Вкл':'Выкл'}</button></div>`).join('')}</div>`;
         }
+        if (sec === 'family') {
+          const code = state.familyCode || '';
+          const syncedTxt = state.lastCloudSyncAt ? formatSyncTime(state.lastCloudSyncAt) : '';
+          return `
+            <button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+            <h2 class="h2 mb-3">🔑 Код семьи</h2>
+            ${code ? `
+              <div class="card col mb-4" style="text-align:center;border-color:var(--setup);background:var(--setup-soft);">
+                <div class="txt-muted fw-bold" style="font-size:13.5px;">Ваш код для других устройств</div>
+                <div style="font-size:28px;font-weight:800;letter-spacing:2px;color:var(--setup-text);padding:6px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(code)}</div>
+                <button type="button" onclick="App.copyFamilyCode()" class="btn btn-setup btn-sm btn-full">📋 Скопировать код</button>
+                <div id="cloud-live-status" class="fw-bold" style="font-size:13.5px;margin-top:2px;">${escapeHtml(getLiveStatusText())}</div>
+                <div id="cloud-last-sync-txt" class="txt-muted" style="font-size:12.5px;">${syncedTxt ? `Последний обмен: ${escapeHtml(syncedTxt)}` : 'Ещё не обменивалось с облаком с этого устройства'}</div>
+              </div>
+              <div class="info-flat info-sky mb-4" style="font-size:14.5px;">
+                На втором телефоне или планшете откройте стартовый экран и нажмите <strong>«У нас уже есть код семьи»</strong>. После подключения отметки дел, запросы и предложения обновляются сами через 1–2 секунды.
+              </div>
+              <div class="col">
+                <button type="button" id="btn-cloud-push" onclick="App.pushFamilyToCloudUI()" class="btn btn-accent btn-full" ${cloudBusy?'disabled':''}>${cloudBusy?'Сохраняем…':'☁️ Сохранить сейчас'}</button>
+                <button type="button" id="btn-cloud-pull" onclick="App.pullFamilyFromCloudUI()" class="btn btn-soft btn-full btn-sm" ${cloudBusy?'disabled':''}>🔄 Подтянуть сейчас</button>
+                <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14px;padding:8px;">Войти по другому коду семьи</button>
+              </div>
+            ` : `
+              <div class="info-flat mb-4">Создайте короткий код (вида <strong>ACH-XXXXXX</strong>), чтобы открыть ваш профиль, дела и договор на другом телефоне.</div>
+              <div class="col">
+                <button type="button" id="btn-cloud-create" onclick="App.createFamilyCodeUI()" class="btn btn-setup btn-full" ${cloudBusy?'disabled':''}>${cloudBusy?'Создаём…':'✨ Создать код семьи и сохранить'}</button>
+                <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-full btn-sm">У нас уже есть код семьи</button>
+              </div>
+            `}`;
+        }
 
         const isVac = !!(state.vacation && state.vacation.active), pending = AchivkiAPI.getPendingCount();
         return `<h2 class="h2 mb-4">Ещё (Родитель)</h2><div class="col">
           <button type="button" onclick="App.setMore('inbox')" class="card row-between" style="text-align:left;${pending>0?'border-color:var(--setup);background:var(--setup-soft);':''}"><div class="row"><span style="font-size:24px;">📩</span><div><div class="fw-bold">Входящие от ребёнка</div><div class="txt-muted" style="font-size:13px;">${pending>0?`Ждут ответа: ${pending}`:'Новых заявок нет'}</div></div></div>${pending>0?`<span class="notif-badge">${pending}</span>`:`<span class="txt-muted fw-extra">→</span>`}</button>
+          <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">🔑</span><div><div class="fw-bold">Код семьи</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${escapeHtml(state.familyCode)} · ${liveSyncState==='live'?'🟢 онлайн':liveSyncState==='pending_offline'?'⚪ офлайн':liveSyncState==='saving'?'🟡 сохраняем':liveSyncState==='error'?'🔴 ошибка':'подключение'}`:'Создать для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Создать'}</span></button>
           <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
           <button type="button" onclick="App.openVacationModal(${!isVac})" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🏖️</span><div><div class="fw-bold">Режим отпуска</div><div class="txt-muted" style="font-size:13px;">${isVac?'Включён':'Выключен'}</div></div></div><span class="chip ${isVac?'active-sky':''}" style="padding:5px 10px;font-size:13px;">${isVac?'Вкл':'Выкл'}</span></button>
           <button type="button" onclick="App.editC1()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Редактировать Договор №1</span></div><span class="txt-muted fw-extra">→</span></button>
@@ -1794,7 +2541,12 @@
       // ОБРАБОТЧИКИ И МОДАЛКИ (window.App)
       // =======================================================================
       function detachPinKey() { if (pinKeyListener) { window.removeEventListener('keydown', pinKeyListener); pinKeyListener = null; } }
-      function closeModal() { detachPinKey(); pinEntryBuffer = ''; document.getElementById('modal-root').innerHTML = ''; }
+      function closeModal() {
+        detachPinKey();
+        pinEntryBuffer = '';
+        document.getElementById('modal-root').innerHTML = '';
+        if (typeof flushPendingRemoteApply === 'function') setTimeout(flushPendingRemoteApply, 80);
+      }
 
       window.App = {
         closeModal,
@@ -1818,7 +2570,9 @@
             }
             if ((state.activeTab === 'edit_c1' && s === 's1_tasks') || (state.activeTab === 'edit_c2' && s === 's2_skill')) {
               state.activeTab = 'more'; state.moreSection = 'menu'; state.drafts.cameFromSignBanner = false;
-              saveState(); render(); window.scrollTo(0, 0); return;
+              saveState({ skipCloud: true }); render(); window.scrollTo(0, 0);
+              if (typeof flushPendingRemoteApply === 'function') setTimeout(flushPendingRemoteApply, 60);
+              return;
             }
           }
           const map = {
@@ -2066,7 +2820,7 @@
         },
 
         startLiveSelfie, captureSelfie, handleFileSelfie,
-        cancelCamera() { stopCamera(); cameraMode = 'idle'; render(); },
+        cancelCamera() { stopCamera(); cameraMode = 'idle'; render(); if (typeof flushPendingRemoteApply === 'function') setTimeout(flushPendingRemoteApply, 80); },
         useManualSig() { stopCamera(); cameraMode = 'fallback'; render(); },
         openShopFromContext(toFrz) {
           stopCamera();
@@ -2110,8 +2864,103 @@
         completeOnboarding() {
           stopCamera(); state.onboardingDone = true; state.tokens = 0; state.streak = 0; state.freezesOwned = 0;
           state.days = {}; state.history = []; state.claimedMedals = {}; state.rewardRequests = []; state.proposals = [];
-          state.selectedDate = todayStr(); state.activeTab = 'today'; saveState(); playGentleChime(); render();
+          state.selectedDate = todayStr(); state.activeTab = 'today';
+          if (!state.familyCode) state.familyCode = AchivkiCloud.generateFamilyCode();
+          saveState(); playGentleChime(); render();
           showToast('Добро пожаловать! Старт с 0 🪙 🚀');
+          AchivkiAPI.pushFamilyToCloud().then(res => {
+            if (res && res.ok) showToast(`🔑 Код семьи сохранён: ${res.code}`);
+          }).catch(() => {});
+        },
+
+        copyFamilyCode() {
+          if (!state.familyCode) { showToast('Код семьи ещё не создан'); return; }
+          copyTextSafe(state.familyCode, `Код ${state.familyCode} скопирован 📋`);
+        },
+        createFamilyCodeUI() {
+          if (cloudBusy) return;
+          cloudBusy = true; render();
+          AchivkiAPI.pushFamilyToCloud().then(res => {
+            cloudBusy = false;
+            if (res && res.ok) {
+              playGentleChime();
+              showToast(`🟢 Код ${res.code} создан, синхронизация включена`);
+            } else {
+              showToast((res && res.message) || 'Не удалось сохранить в облако');
+            }
+            render();
+          }).catch(() => { cloudBusy = false; showToast('Не удалось сохранить в облако'); render(); });
+        },
+        pushFamilyToCloudUI() {
+          if (cloudBusy) return;
+          cloudBusy = true; render();
+          AchivkiAPI.pushFamilyToCloud().then(res => {
+            cloudBusy = false;
+            if (res && res.ok) {
+              playGentleChime();
+              showToast('☁️ Данные семьи сохранены в облако');
+            } else {
+              showToast((res && res.message) || 'Не удалось сохранить в облако');
+            }
+            render();
+          }).catch(() => { cloudBusy = false; showToast('Не удалось сохранить в облако'); render(); });
+        },
+        pullFamilyFromCloudUI() {
+          if (cloudBusy || !state.familyCode) return;
+          cloudBusy = true; render();
+          AchivkiAPI.joinFamilyByCode(state.familyCode, { navigateHome: false }).then(res => {
+            cloudBusy = false;
+            if (res && res.ok && res.exists) {
+              playGentleChime();
+              showToast('🔄 Данные обновлены из облака');
+            } else if (res && res.ok && !res.exists) {
+              showToast('В облаке ещё нет данных — сначала нажмите «Сохранить»');
+            } else {
+              showToast((res && res.message) || 'Не удалось загрузить данные');
+            }
+            render();
+          }).catch(() => { cloudBusy = false; showToast('Не удалось загрузить данные'); render(); });
+        },
+        openJoinFamilyModal() {
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">🔑 Вход по коду семьи</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <p class="txt-info txt-muted">Введите код из раздела <strong>«Ещё → Код семьи»</strong> на первом устройстве:</p>
+            <input id="join-family-input" type="text" class="input" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ACH-4K7M2P" style="text-align:center;font-size:20px;letter-spacing:1.5px;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;" onkeydown="if(event.key==='Enter'){App.submitJoinFamily();}" />
+            <div id="join-family-err" class="err-msg" style="margin-top:0;min-height:18px;"></div>
+            <button type="button" id="btn-join-family" onclick="App.submitJoinFamily()" class="btn btn-setup btn-full">Подключить семью</button>
+          </div></div>`;
+          setTimeout(() => { const inp = document.getElementById('join-family-input'); if (inp) inp.focus(); }, 60);
+        },
+        submitJoinFamily() {
+          if (cloudBusy) return;
+          const inp = document.getElementById('join-family-input');
+          const errEl = document.getElementById('join-family-err');
+          const btn = document.getElementById('btn-join-family');
+          const raw = inp ? inp.value : '';
+          const norm = AchivkiCloud.normalizeFamilyCode(raw);
+          if (inp && norm) inp.value = norm;
+          if (!norm || norm.length < 6) {
+            if (errEl) errEl.textContent = 'Введите код вида ACH-4K7M2P';
+            return;
+          }
+          if (errEl) errEl.textContent = '';
+          cloudBusy = true;
+          if (btn) { btn.disabled = true; btn.textContent = 'Ищем семью…'; }
+          AchivkiAPI.joinFamilyByCode(norm).then(res => {
+            cloudBusy = false;
+            if (res && res.ok && res.exists) {
+              closeModal();
+              playGentleChime();
+              showToast(`🟢 Семья ${res.code} подключена!`);
+              return;
+            }
+            if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+            if (errEl) errEl.textContent = (res && res.message) || 'Не удалось найти семью';
+          }).catch(() => {
+            cloudBusy = false;
+            if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+            if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
+          });
         },
 
         openProposalModal(cat = 'task') { window._propDraft = { category: cat, action: 'add' }; this.renderProposalModalBody(); },
@@ -2178,7 +3027,7 @@
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">💬 Отклонить запрос</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div><div class="chip-row">${qr.map(t=>`<button type="button" onclick="document.getElementById('dec-r').value='${t}'" class="chip">${t}</button>`).join('')}</div><input id="dec-r" type="text" class="input input-sm" placeholder="Напишите тёплый ответ ребёнку..." /><button type="button" onclick="AchivkiAPI.reviewRewardRequest('${id}','declined',document.getElementById('dec-r').value);App.closeModal();" class="btn btn-sky btn-full">Отправить</button></div></div>`;
         },
 
-        switchTab(t) { state.activeTab = t; if (t==='more') state.moreSection = 'menu'; saveState(); render(); window.scrollTo(0,0); },
+        switchTab(t) { state.activeTab = t; if (t==='more') state.moreSection = 'menu'; saveState({ skipCloud: true }); render(); window.scrollTo(0,0); if (typeof flushPendingRemoteApply === 'function') setTimeout(flushPendingRemoteApply, 60); },
         setMore(s) { state.moreSection = s; saveState(); render(); window.scrollTo(0,0); },
         setShopFilter(f) { state.shopFilter = f; render(); },
         goSignC1() { state.activeTab = 'edit_c1'; state.step = 's1_contract'; state.drafts.contractPage = 2; state.drafts.cameFromSignBanner = true; cameraMode = 'idle'; saveState(); render(); },
@@ -2244,7 +3093,8 @@
           closeModal(); showToast('Спасибо! Сообщение отправлено 💛');
         },
         openResetModal() {
-          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">🔄 Сбросить всё?</h3><p class="txt-info txt-muted">Профиль, договоры, жетоны, PIN и история будут полностью очищены.</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.resetAll();showToast('Данные сброшены');" class="btn btn-rose btn-sm">Сбросить</button></div></div></div>`;
+          const cloudNote = state.familyCode ? ` Данные в облаке по коду <strong>${escapeHtml(state.familyCode)}</strong> не удаляются — это устройство просто отключится от семьи.` : '';
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">🔄 Сбросить всё на этом устройстве?</h3><p class="txt-info txt-muted">Профиль, договоры, жетоны, PIN и история будут очищены локально.${cloudNote}</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.resetAll();showToast('Данные сброшены');" class="btn btn-rose btn-sm">Сбросить</button></div></div></div>`;
         }
       };
 
@@ -2275,9 +3125,11 @@
 
       function initApp() {
         try {
+          syncBaselinePayload();
           applyTheme(); render();
           if (state.onboardingDone || state.step !== 'intro') window.dismissSplash(true);
           else setTimeout(() => window.dismissSplash(false), 3200);
+          try { startCloudLifecycle(); } catch (e) {}
         } catch (e) { window.dismissSplash(true); }
       }
 
