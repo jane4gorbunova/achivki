@@ -1321,7 +1321,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.14';
+      const APP_BUILD = '5.4.15';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -4627,6 +4627,16 @@ service cloud.firestore {
           saveState({ fast: true }); render();
           showToast(`ID ${target} удалён из списка`);
         },
+        getDeviceRoleLockKey() {
+          const code = (state.familyCode || 'DEFAULT').trim().toUpperCase();
+          return 'achivki_device_role_' + code;
+        },
+        setDeviceRoleLock(role) {
+          const r = role === 'child' ? 'child' : 'parent';
+          safeStorage.set(this.getDeviceRoleLockKey(), r);
+          state.role = r;
+          saveState({ skipCloud: true });
+        },
         getSecondParentInviteText() {
           const code = (state.familyCode || '').trim() || 'СНАЧАЛА СОЗДАЙТЕ КОД СЕМЬИ';
           const url = window.location.href.split('#')[0];
@@ -4651,11 +4661,12 @@ service cloud.firestore {
                   <button type="button" onclick="App.closeModal()" class="icon-btn" aria-label="Закрыть">✕</button>
                 </div>
                 <div class="info-flat info-setup" style="font-size:14px;">
-                  <strong>Коротко о приложении:</strong> трекер рутин и жетонов для ребёнка. Роли <em>Родитель / Ребёнок</em> переключаются с PIN, а заявки и итоги дня приходят в Telegram.
+                  <strong>Режим второго родителя:</strong> устройство закрепится за ролью <em>Родитель</em> (не будет сбрасываться в «Ребёнок» при синхронизации). После входа задайте свой PIN в <strong>«Ещё → PIN-код»</strong>.
                 </div>
                 <div class="info-note" style="font-size:13.5px;">
                   1. Введите общий код семьи (<code>ACH-...</code>) и нажмите <strong>«Подключиться к семье»</strong>.<br/>
-                  2. После загрузки данных зайдите в <strong>«Ещё → Напоминания и тема»</strong> и нажмите <strong>«⚡ Подключить авто»</strong>.
+                  2. Включите уведомления в <strong>«Ещё → Напоминания и тема»</strong>.<br/>
+                  3. При необходимости проверьте свой PIN в <strong>«Ещё → PIN-код»</strong>.
                 </div>
                 <div>
                   <label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Код семьи</label>
@@ -4676,12 +4687,13 @@ service cloud.firestore {
           if (codeInp) codeInp.value = norm;
           state.familyCode = norm;
           state.onboardingDone = true;
-          state.role = 'parent';
           state.activeTab = 'more';
           state.moreSection = 'cloud';
+          this.setDeviceRoleLock('parent');
           saveState({ fast: true });
           this.closeModal();
           this.connectCloudCode();
+          showToast('👨‍👩‍👧 Вход выполнен в режиме родителя. Задайте свой PIN в «Ещё → PIN-код».');
         },
         getParentTelegramChatIds() {
           const ns = state.notifSettings || {};
