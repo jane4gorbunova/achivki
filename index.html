@@ -651,7 +651,7 @@
           _syncMeta: { profileAt: 0, pinAt: 0, themeAt: 0, remindersAt: 0, rulesAt: 0, routineContractAt: 0, skillContractAt: 0, completedDaysAt: 0, vacationAt: 0, tasksAt: 0, rewardsAt: 0, consequencesAt: 0, economyAt: 0, goalAt: 0 },
           startingTokens: 0, tokens: 0, streak: 0, freezesOwned: 0, goalRewardId: 'r_cinema',
           vacation: { active: false, startedAt: null, note: '' },
-          days: {}, history: [], claimedMedals: {},
+          days: {}, history: [], deletedHistoryIds: [], claimedMedals: {},
           theme: { mode: 'light', nightStart: '20:30', dayStart: '07:00' },
           notifSettings: { tgEnabled: false, gasUrl: '', gasSecret: '', tgChatId: '', webPushEnabled: false },
           reminders: [
@@ -679,6 +679,7 @@
             state.parentPin = { ...createInitialState().parentPin, ...(p.parentPin || {}) };
             state.rewardRequests = Array.isArray(p.rewardRequests) ? p.rewardRequests : [];
             state.proposals = Array.isArray(p.proposals) ? p.proposals : [];
+            state.deletedHistoryIds = Array.isArray(p.deletedHistoryIds) ? p.deletedHistoryIds : [];
             state.role = p.role === 'child' ? 'child' : 'parent';
             state.familyCode = typeof p.familyCode === 'string' ? p.familyCode : '';
             state.startingTokens = Math.max(0, Math.min(50, Number(p.startingTokens) || 0));
@@ -781,6 +782,17 @@
       const formatMonthMedalBonus = () => state.rules.monthRewardMode === 'tokens' ? `+${state.rules.monthBonusTokens||10} 🪙` : state.rules.monthRewardMode === 'special' ? (state.rules.monthSpecialReward || 'Особая награда') : 'Медалька в коллекцию';
       const getActiveSkillTitle = () => state.skillContract.skillId === 'custom' ? ((state.skillContract.customSkillTitle||'').trim() || 'Свой супернавык') : ((SKILLS_CATALOG.find(x => x.id === state.skillContract.skillId)||{}).title || 'Новый супернавык');
       const isContractSigned = t => { const o = t === 'routine' ? state.routineContract : state.skillContract; return !!(o.selfieData || ((o.parentSigText||'').trim() && (o.childSigText||'').trim())); };
+      function invalidateContractSign(target, reason) {
+        if (!state.onboardingDone) return;
+        const c = target === 'skill' ? state.skillContract : state.routineContract;
+        if (!c) return;
+        if (c.signed || isContractSigned(target)) {
+          c.signed = false; c.signedAt = null;
+          c.selfieData = null; c.hasSelfie = false; c.selfieHash = ''; c.selfieUpdatedAt = 0;
+          c.parentSigText = ''; c.childSigText = '';
+          c.needsResign = true; c.resignReason = reason || 'Условия договора изменились';
+        }
+      }
 
       function getDayPlanSummary(dateStr) {
         const dStr = dateStr || state.selectedDate || todayStr();
@@ -1018,7 +1030,25 @@
         },
         getPendingRewardRequestsCount: () => (state.rewardRequests || []).filter(r => r.status === 'pending').length,
         getPendingProposalsCount: () => (state.proposals || []).filter(p => p.status === 'pending').length,
-        getPendingCount() { return this.getPendingRewardRequestsCount() + this.getPendingProposalsCount(); },
+        getPendingDayReviewsCount() {
+          return Object.values(state.days || {}).filter(d => d && d.childSubmitted && !d.closed && !d.skipped && !d.vacation).length;
+        },
+        getPendingCount() { return this.getPendingRewardRequestsCount() + this.getPendingProposalsCount() + this.getPendingDayReviewsCount(); },
+        submitDayForReview(dateStr) {
+          const dStr = dateStr || state.selectedDate || todayStr();
+          const day = this.getDayState(dStr);
+          if (day.closed || day.skipped || day.vacation) { showToast('Этот день уже завершён'); return false; }
+          const info = previewDayOutcome(dStr);
+          day.childSubmitted = true;
+          day.childSubmittedAt = Date.now();
+          saveState({ fast: true }); playGentleChime(); render();
+          const childName = state.profile.childName || 'Ребёнок';
+          if (window.App && App.sendTelegramNotif) {
+            App.sendTelegramNotif(`✅ ${childName} отправил(а) итоги дня (${formatHumanDate(dStr)}) на проверку: выполнено ${info.done} из ${info.activeCount} (${info.pct}%). Зайдите в «Ачивки» → Входящие.`);
+          }
+          showToast('📤 Итоги дня отправлены родителю!');
+          return true;
+        },
 
         submitProposal({ category, action, targetId = null, icon = '', title = '', cost = 6, scheduleType = 'daily', comment = '' } = {}) {
           const cat = ['task','reward','consequence'].includes(category) ? category : 'task';
@@ -1054,12 +1084,12 @@
             if (prop.category === 'task') {
               if (prop.action === 'add') {
                 const sc = prop.scheduleType || 'daily';
-                state.tasks.push({ id: 't_p_' + Date.now(), title: fTitle, icon: fIcon || '⭐', age: ['6-7','8-9','10-11'], scheduleType: sc, days: sc === 'weekdays' ? [0,1,2,3,4] : [0,1,2,3,4,5,6], intervalDays: 2, startDate: todayStr(), selected: true, isCustom: true });
+                state.tasks.push({ id: 't_p_' + Date.now(), title: fTitle, icon: fIcon || '⭐', age: ['6-7','8-9','10-11'], scheduleType: sc, days: sc === 'weekdays' ? [0,1,2,3,4] : [0,1,2,3,4,5,6], intervalDays: 2, startDate: todayStr(), selected: true, isCustom: true }); invalidateContractSign('routine', 'Добавлено новое дело');
               } else if (prop.action === 'edit' && prop.targetId) {
                 const t = state.tasks.find(x => x.id === prop.targetId);
                 if (t) { t.title = fTitle; if (fIcon) t.icon = fIcon; if (prop.scheduleType) { t.scheduleType = prop.scheduleType; if (prop.scheduleType === 'weekdays') t.days = [0,1,2,3,4]; } }
               } else if (prop.action === 'remove' && prop.targetId) {
-                const t = state.tasks.find(x => x.id === prop.targetId); if (t) t.selected = false;
+                const t = state.tasks.find(x => x.id === prop.targetId); if (t) { t.selected = false; invalidateContractSign('routine', 'Убрано дело из рутины'); }
               }
             } else if (prop.category === 'reward') {
               if (prop.action === 'add') state.rewards.push({ id: 'r_p_' + Date.now(), title: fTitle, icon: fIcon || '🎁', cost: Math.max(1, Number(fCost)||6), selected: true, isCustom: true });
@@ -1155,7 +1185,7 @@
           let weekBonusHistId = null;
           if (day.skillDone && !state.skillContract.skipped) state.skillContract.completedDays = (state.skillContract.completedDays||0) + 1;
           const dayHistId = 'h_d_' + Date.now();
-          Object.assign(day, { closed: true, skipped: false, vacation: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, prevStreak, dayHistId, weekBonusAwarded: 0, weekBonusHistId: null, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
+          Object.assign(day, { closed: true, skipped: false, vacation: false, childSubmitted: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, prevStreak, dayHistId, weekBonusAwarded: 0, weekBonusHistId: null, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
           state.tokens += info.earned;
           if (!info.consequenceTriggered && (info.earned > 0 || info.activeCount === 0)) {
             state.streak += 1;
@@ -1180,7 +1210,7 @@
         },
         skipDay({ dateStr, reason = 'Особый день' } = {}) {
           const dStr = dateStr || state.selectedDate || todayStr(), day = this.getDayState(dStr);
-          Object.assign(day, { closed: true, skipped: true, vacation: false, tokensEarned: 0, consequenceTriggered: false, skipReason: (reason||'Особый день').trim(), taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
+          Object.assign(day, { closed: true, skipped: true, vacation: false, childSubmitted: false, tokensEarned: 0, consequenceTriggered: false, skipReason: (reason||'Особый день').trim(), taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
           state.history.unshift({ id: 'h_s_' + Date.now(), date: dStr, type: 'skipped', title: '⏸️ Оценка дня пропущена', delta: 0, note: `${day.skipReason} (серия сохранена)` });
           saveState({ fast: true }); render(); showToast('⏸️ Пауза дня сохранена'); return true;
         },
@@ -1214,6 +1244,9 @@
             state.tokens = Math.max(0, (state.tokens || 0) - Number(item.delta));
           }
           state.history.splice(idx, 1);
+          if (!Array.isArray(state.deletedHistoryIds)) state.deletedHistoryIds = [];
+          if (!state.deletedHistoryIds.includes(histId)) state.deletedHistoryIds.push(histId);
+          if (state.deletedHistoryIds.length > 200) state.deletedHistoryIds = state.deletedHistoryIds.slice(-200);
           saveState({ fast: true }); render();
           showToast(item.type === 'bonus' && item.delta > 0 ? `Убрано −${item.delta} 🪙 и удалено из истории` : 'Запись удалена из истории');
           return true;
@@ -1233,13 +1266,16 @@
               state.skillContract.completedDays -= 1;
             }
           }
+          if (!Array.isArray(state.deletedHistoryIds)) state.deletedHistoryIds = [];
           state.history = (state.history || []).filter(h => {
-            if (day.dayHistId && h.id === day.dayHistId) return false;
-            if (day.weekBonusHistId && h.id === day.weekBonusHistId) return false;
-            if (h.date === dStr && (String(h.title || '').startsWith('Итог дня:') || String(h.title || '').startsWith('⏸️ Оценка дня пропущена'))) return false;
-            return true;
+            const drop = (day.dayHistId && h.id === day.dayHistId)
+              || (day.weekBonusHistId && h.id === day.weekBonusHistId)
+              || (h.date === dStr && (String(h.title || '').startsWith('Итог дня:') || String(h.title || '').startsWith('⏸️ Оценка дня пропущена')));
+            if (drop && h.id && !state.deletedHistoryIds.includes(h.id)) state.deletedHistoryIds.push(h.id);
+            return !drop;
           });
-          Object.assign(day, { closed: false, skipped: false, frozen: false, tokensEarned: 0, consequenceTriggered: false, consequenceId: null, consequenceTitle: '', weekBonusAwarded: 0, weekBonusHistId: null, dayHistId: null });
+          if (state.deletedHistoryIds.length > 200) state.deletedHistoryIds = state.deletedHistoryIds.slice(-200);
+          Object.assign(day, { closed: false, skipped: false, frozen: false, childSubmitted: false, tokensEarned: 0, consequenceTriggered: false, consequenceId: null, consequenceTitle: '', weekBonusAwarded: 0, weekBonusHistId: null, dayHistId: null, taskSnapshot: null });
           saveState({ fast: true }); render();
           showToast('✏️ Итоги дня отменены — можно отметить заново');
           return true;
@@ -1283,7 +1319,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.4';
+      const APP_BUILD = '5.4.6';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -1863,7 +1899,7 @@
             !!cd.closed !== !!pd.closed ||
             !!cd.skipped !== !!pd.skipped ||
             !!cd.vacation !== !!pd.vacation ||
-            !!cd.frozen !== !!pd.frozen ||
+            !!cd.frozen !== !!pd.frozen || !!cd.childSubmitted !== !!pd.childSubmitted ||
             (Number(cd.tokensEarned) || 0) !== (Number(pd.tokensEarned) || 0) ||
             (cd.note || '') !== (pd.note || '');
           if (closedDiff) {
@@ -1943,11 +1979,12 @@
         });
       }
 
-      function mergeHistoryArrays(lArr, rArr) {
+      function mergeHistoryArrays(lArr, rArr, deletedSet) {
         const map = {};
+        const del = deletedSet || new Set();
         const addAll = (arr) => {
           (Array.isArray(arr) ? arr : []).forEach(raw => {
-            if (!raw || !raw.id) return;
+            if (!raw || !raw.id || del.has(raw.id)) return;
             if (!map[raw.id]) map[raw.id] = JSON.parse(JSON.stringify(raw));
           });
         };
@@ -2007,7 +2044,7 @@
         else { out.skillDone = ls || rs; out._skillTs = Math.max(lst, rst); }
 
         // Блок закрытия дня (итоги / пауза / отпуск)
-        const closeFields = ['closed', 'skipped', 'vacation', 'frozen', 'tokensEarned', 'pct', 'consequenceTriggered', 'consequenceId', 'consequenceTitle', 'note', 'doneCount', 'activeCount', 'skipReason', 'vacationNote', 'taskSnapshot'];
+        const closeFields = ['closed', 'skipped', 'vacation', 'frozen', 'childSubmitted', 'childSubmittedAt', 'tokensEarned', 'pct', 'consequenceTriggered', 'consequenceId', 'consequenceTitle', 'note', 'doneCount', 'activeCount', 'skipReason', 'vacationNote', 'taskSnapshot'];
         const lct = Number(L._closedTs) || 0, rct = Number(R._closedTs) || 0;
         let pickClosedFrom = 'R';
         if (lct !== rct) pickClosedFrom = lct > rct ? 'L' : 'R';
@@ -2110,7 +2147,9 @@
         // Заявки, предложения, история, медальки — объединение без потерь
         merged.rewardRequests = mergeItemArrays(L.rewardRequests, R.rewardRequests);
         merged.proposals = mergeItemArrays(L.proposals, R.proposals);
-        merged.history = mergeHistoryArrays(L.history, R.history);
+        const delIds = Array.from(new Set([...(Array.isArray(R.deletedHistoryIds) ? R.deletedHistoryIds : []), ...(Array.isArray(L.deletedHistoryIds) ? L.deletedHistoryIds : [])])).slice(-200);
+        merged.deletedHistoryIds = delIds;
+        merged.history = mergeHistoryArrays(L.history, R.history, new Set(delIds));
         merged.claimedMedals = { ...(R.claimedMedals || {}), ...(L.claimedMedals || {}) };
 
         merged.familyCode = AchivkiCloud.normalizeFamilyCode(L.familyCode || R.familyCode || '');
@@ -3369,9 +3408,10 @@
 
       function renderParentInboxCard(opts = {}) {
         const onlyRewards = !!opts.onlyRewards;
+        const pDayRevs = onlyRewards ? [] : Object.keys(state.days || {}).filter(k => { const d = state.days[k]; return d && d.childSubmitted && !d.closed && !d.skipped && !d.vacation; }).sort().reverse();
         const pReqs = (state.rewardRequests||[]).filter(r => r.status === 'pending');
         const pProps = (state.proposals||[]).filter(p => p.status === 'pending' && (!onlyRewards || p.category === 'reward'));
-        const total = pReqs.length + pProps.length;
+        const total = pDayRevs.length + pReqs.length + pProps.length;
         if (total === 0) return '';
         const childName = state.profile.childName || 'Ребёнок';
         const catL = { task: 'Дело', reward: 'Награда', consequence: 'Последствие' };
@@ -3379,6 +3419,14 @@
         return `
           <div class="card col mb-4" style="border-color:var(--setup);background:var(--setup-soft);">
             <div class="row-between"><div class="h3" style="color:var(--setup-text);">📩 Входящие от ${escapeHtml(childName)}</div><span class="notif-badge">${total}</span></div>
+            ${pDayRevs.map(dKey => {
+              const info = previewDayOutcome(dKey);
+              return `<div class="card col" style="gap:8px;padding:12px 14px;border-color:var(--accent);">
+                <div class="row-between"><span class="badge-pill" style="background:var(--accent-soft);color:var(--accent-text);font-size:12px;">✅ Итоги дня</span><span class="badge-pill">${info.done} из ${info.activeCount} (${info.pct}%)</span></div>
+                <div class="fw-extra" style="font-size:15px;">📅 ${formatHumanDate(dKey)} — ждёт проверки</div>
+                <button type="button" onclick="App.openDayReviewFromInbox('${dKey}')" class="btn btn-accent btn-xs btn-full">Проверить и начислить 🪙</button>
+              </div>`;
+            }).join('')}
             ${pReqs.map(req => {
               const noTok = state.tokens < req.cost;
               return `<div class="card col" style="gap:8px;padding:12px 14px;">
@@ -3430,7 +3478,9 @@
             ${day.vacation||isVac ? `<div class="info-flat info-sky fw-extra" style="text-align:center;">🏖️ День в режиме отпуска!</div>`
             : day.skipped ? `<div class="info-flat col" style="text-align:center;gap:8px;"><div class="fw-extra">⏸️ Пауза дня (${escapeHtml(day.skipReason||'пауза')})</div>${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
             : day.closed ? `<div class="info-flat ${day.consequenceTriggered?'info-amber':'info-accent'} col" style="text-align:center;gap:6px;"><div class="fw-extra">${day.consequenceTriggered?'⚠️ Последствие из согласованного списка (жетоны не сгорают)':`✅ День завершён! +${day.tokensEarned} 🪙`}</div>${day.consequenceTitle?`<div class="txt-info">${escapeHtml(day.consequenceTitle)}</div>`:''}${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;margin-top:4px;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
-            : isChild ? `<div class="info-flat info-accent" style="text-align:center;">✨ Отмечай дела — вечером родитель проверит и начислит жетоны!</div>`
+            : isChild ? (day.childSubmitted
+              ? `<div class="info-flat info-amber col" style="text-align:center;gap:8px;"><div class="fw-extra">⏳ Итоги дня отправлены родителю — ждём проверку!</div><button type="button" onclick="App.submitDayForReview('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;">Отправить ещё раз</button></div>`
+              : `<button type="button" onclick="App.submitDayForReview('${dStr}')" class="btn btn-accent btn-full">Отправить итоги дня родителю 🪙</button>`)
             : `<button type="button" onclick="App.openEvaluateModal('${dStr}')" class="btn btn-accent btn-full">Подвести итоги дня 🪙</button><button type="button" onclick="App.openSkipDayModal('${dStr}')" class="btn btn-soft btn-full btn-sm">⏸️ Пауза / Пропустить день</button>`}
             ${!isChild ? `<div class="grid-2"><button type="button" onclick="App.openExtraModal()" class="btn btn-amber btn-sm">+ Вне договора</button><button type="button" onclick="App.switchTab('shop')" class="btn btn-sky btn-sm">🎁 В Магазин</button></div>`
             : `<button type="button" onclick="App.openProposalModal('task')" class="btn btn-setup btn-full btn-sm">💡 Предложить изменение в делах</button><button type="button" onclick="App.switchTab('shop')" class="btn btn-sky btn-full btn-sm">🎁 В Магазин наград</button>`}
@@ -3620,10 +3670,26 @@
             <button type="button" onclick="App.setMore('child_proposals')" class="card row-between" style="text-align:left;border-color:var(--setup);background:var(--setup-soft);"><div class="row"><span style="font-size:24px;">💡</span><div><div class="fw-bold">Мои предложения к договору</div><div class="txt-muted" style="font-size:13px;">Дела, награды, последствия</div></div></div><span class="badge-pill">${state.proposals.length}</span></button>
             <button type="button" onclick="App.setMore('child_contract_1')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Договор №1 (Рутина)</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.setMore('child_contract_2')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">Договор №2 (Навык)</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('skill_ideas')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><span class="fw-bold">Идеи навыков</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.openDemoModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">❓</span><span class="fw-bold">Как работают жетоны</span></div><span class="txt-muted fw-extra">→</span></button>
           </div>`;
         }
 
+        if (sec === 'skill_ideas') {
+          return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+            <h2 class="h2 mb-2">💡 Идеи навыков</h2>
+            <p class="txt-info txt-muted mb-4">Здесь можно спокойно посмотреть готовые навыки и техники (режим просмотра — ваш текущий договор не изменится).</p>
+            <div class="col" style="gap:14px;">
+              ${SKILLS_CATALOG.map(sk => `
+                <div class="card col" style="gap:10px;">
+                  <div class="row"><span style="font-size:28px;">${sk.icon}</span><div><div class="h3">${escapeHtml(sk.title)}</div><div class="txt-muted fw-bold" style="font-size:13.5px;">${escapeHtml(sk.summary)}</div></div></div>
+                  <div><div class="skill-block-label">Условия среды</div><div class="skill-chips">${sk.envChips.map(c => `<span class="skill-chip">${escapeHtml(c)}</span>`).join('')}</div></div>
+                  <div><div class="skill-block-label">Шаги для ребёнка</div><div class="col" style="gap:6px;">${sk.kidSteps.map((st, idx) => `<div class="skill-step-row"><span class="skill-step-num">${idx+1}</span><span>${escapeHtml(st)}</span></div>`).join('')}</div></div>
+                  <div><div class="skill-block-label">Мягкие техники</div><div class="col" style="gap:6px;">${sk.techniques.map(tc => `<div class="skill-tech-card"><div class="skill-tech-title">${tc.icon} ${escapeHtml(tc.title)}</div><div class="skill-tech-desc">${escapeHtml(tc.desc)}</div></div>`).join('')}</div></div>
+                </div>
+              `).join('')}
+            </div>`;
+        }
         if (sec === 'inbox') {
           const catL = { task: 'Дело', reward: 'Награда', consequence: 'Последствие' };
           const actL = { add: 'Добавить', edit: 'Изменить', remove: 'Убрать' };
@@ -3721,6 +3787,7 @@
           <button type="button" onclick="App.openVacationModal(${!isVac})" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🏖️</span><div><div class="fw-bold">Режим отпуска</div><div class="txt-muted" style="font-size:13px;">${isVac?'Включён':'Выключен'}</div></div></div><span class="chip ${isVac?'active-sky':''}" style="padding:5px 10px;font-size:13px;">${isVac?'Вкл':'Выкл'}</span></button>
           <button type="button" onclick="App.editC1()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Редактировать Договор №1</span></div><span class="txt-muted fw-extra">→</span></button>
           <button type="button" onclick="App.editC2()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">${state.skillContract.skipped?'Подключить Этап 2: Навык':'Редактировать Договор №2'}</span></div><span class="txt-muted fw-extra">→</span></button>
+          <button type="button" onclick="App.setMore('skill_ideas')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><div><div class="fw-bold">Идеи навыков</div><div class="txt-muted" style="font-size:13px;">Посмотреть каталог без изменения договора</div></div></div><span class="txt-muted fw-extra">→</span></button>
           <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">Напоминания и тема</span></div><span class="txt-muted fw-extra">→</span></button>
           <button type="button" onclick="App.setMore('method')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🧠</span><span class="fw-bold">О методе и источниках</span></div><span class="txt-muted fw-extra">→</span></button>
           <button type="button" onclick="App.setMore('creators')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💛</span><span class="fw-bold">О создателях</span></div><span class="txt-muted fw-extra">→</span></button>
@@ -3982,11 +4049,12 @@
         },
         renameTask(id, v) { const t = state.tasks.find(x => x.id === id); if (t && v.trim()) { t.title = v.trim(); saveState(); } },
         setTaskIcon(id, em) { const t = state.tasks.find(x => x.id === id); if (t && em.trim()) { t.icon = em.trim(); saveState(); render(); } },
-        deleteTask(id) { state.tasks = state.tasks.filter(x => x.id !== id); saveState(); render(); },
+        deleteTask(id) { const wasSel = (state.tasks.find(x => x.id === id) || {}).selected; state.tasks = state.tasks.filter(x => x.id !== id); if (wasSel) invalidateContractSign('routine', 'Удалено дело из рутины'); saveState(); render(); },
         addCustomTask() {
           const title = (document.getElementById('new-task-title')?.value||'').trim(), icon = (document.getElementById('new-task-emoji')?.value||'').trim() || '⭐';
           if (!title) { showToast('Введите название дела'); return; }
           state.tasks.push({ id: 't_c_'+Date.now(), title, icon, age:['6-7','8-9','10-11'], scheduleType:'daily', days:[0,1,2,3,4,5,6], intervalDays:2, startDate:todayStr(), selected:true, isCustom:true });
+          invalidateContractSign('routine', 'Добавлено новое дело');
           saveState(); render(); showToast('Дело добавлено ✅');
         },
         setTaskSched(id, tp) { const t = state.tasks.find(x => x.id === id); if (t) { t.scheduleType = tp; saveState(); render(); } },
@@ -4081,10 +4149,10 @@
           const fn = target==='routine'?'App.commitContract1(false)':'App.commitContract2(false)';
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">📜 Договор не подписан</h3><p class="txt-info txt-muted">Подписать сейчас или продолжить позже?</p><button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full">Подписать сейчас</button><button type="button" onclick="${fn}" class="btn btn-soft btn-full btn-sm">Продолжить без подписи</button></div></div>`;
         },
-        selectSkill(id) { state.skillContract.skillId = id; saveState(); render(); },
+        selectSkill(id) { if (state.skillContract.skillId !== id) { state.skillContract.skillId = id; invalidateContractSign('skill', 'Выбран другой навык'); } saveState(); render(); },
         setCustomSkillTitle(v) { state.skillContract.customSkillTitle = v; saveState(); },
         setSkillDur(d) { state.skillContract.targetDays = d; saveState(); render(); },
-        setSkillReward(v) { state.skillContract.customRewardTitle = v; saveState(); },
+        setSkillReward(v) { if (state.skillContract.customRewardTitle !== v) { state.skillContract.customRewardTitle = v; invalidateContractSign('skill', 'Изменилась награда за навык'); } saveState(); },
         adjStartTokens(d) { state.startingTokens = Math.max(0, Math.min(50, (Number(state.startingTokens)||0) + d)); saveState(); render(); },
         openSleepMethodModal() { document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">🌙 О методе сна</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>${renderSleepMethodHtml()}<button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm mt-2">Закрыть</button></div></div>`; },
         skipContract2() { stopCamera(); state.skillContract.skipped = true; state.skillContract.skillEnabled = false; if (state.onboardingDone) { state.activeTab = 'today'; saveState(); render(); } else this.goStep('how_we_act'); },
@@ -4439,15 +4507,25 @@ service cloud.firestore {
         },
         sendTelegramNotif(text) {
           const ns = state.notifSettings || {};
-          if (!ns.tgEnabled || !ns.gasUrl || !ns.tgChatId) return false;
+          const url = ns.gasUrl || SUPPORT_GAS_URL;
+          const chatId = ns.tgChatId || SUPPORT_CHAT_ID;
+          if (!url || !chatId) return false;
           try {
-            fetch(ns.gasUrl, {
+            fetch(url, {
               method: 'POST', mode: 'no-cors',
               headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ chat_id: ns.tgChatId, text: String(text || '') })
+              body: JSON.stringify({ chat_id: chatId, text: String(text || '') })
             }).catch(() => {});
             return true;
           } catch (e) { return false; }
+        },
+        submitDayForReview(dStr) { AchivkiAPI.submitDayForReview(dStr); },
+        openDayReviewFromInbox(dStr) {
+          state.selectedDate = dStr;
+          state.activeTab = 'today';
+          state.moreSection = 'menu';
+          saveState({ skipCloud: true }); render();
+          setTimeout(() => App.openEvaluateModal(dStr), 60);
         },
         testNotif() {
           playGentleChime();
