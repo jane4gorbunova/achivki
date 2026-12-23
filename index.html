@@ -1321,7 +1321,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.11';
+      const APP_BUILD = '5.4.12';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -3763,13 +3763,26 @@
         if (sec === 'settings') {
           return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button><h2 class="h2 mb-4">⚙️ Напоминания и тема</h2>
             <div class="card col mb-4">
-              <div class="row-between"><div class="h3">📲 Уведомления родителям в Telegram</div><span class="badge-pill">${(App.getParentTelegramChatIds ? App.getParentTelegramChatIds().length : 0)} шт.</span></div>
-              <details class="method-acc" style="padding:11px 13px;"><summary><span style="font-size:14px;">📖 Как подключить за 30 секунд</span><span class="acc-chevron">▼</span></summary><div class="method-acc-body" style="font-size:13.5px;"><div>1. Откройте бота в Telegram и нажмите <strong>Старт</strong> (иначе бот не сможет написать первым).</div><div>2. Откройте «Ачивки» по семейной ссылке/коду и нажмите <strong>«⚡ Подключить авто»</strong> — ID подставится сам и уйдёт тест.</div><div>3. Если открыли в браузере: узнайте ID через <code>@userinfobot</code>, вставьте сюда и нажмите <strong>«Сохранить ID»</strong>.</div></div></details>
-              <textarea id="tg-parent-ids-input" class="input input-sm" rows="2" placeholder="Например: 83855182, 123456789">${escapeHtml((App.getParentTelegramChatIds ? App.getParentTelegramChatIds() : []).join(', '))}</textarea>
+              <div class="row-between">
+                <div class="h3">📲 Уведомления родителям в Telegram</div>
+                <span class="badge-pill">${(App.getParentTelegramChatIds ? App.getParentTelegramChatIds().length : 0)} получат</span>
+              </div>
+              <div class="info-flat ${(App.getParentTelegramChatIds && App.getParentTelegramChatIds().length) ? 'info-accent' : 'info-amber'}" style="padding:10px 12px;font-size:13.5px;">
+                ${(App.getParentTelegramChatIds && App.getParentTelegramChatIds().length)
+                  ? `✅ Активно. Заявки ребёнка и итоги дня уходят на: <strong>${escapeHtml(App.getParentTelegramChatIds().join(', '))}</strong>`
+                  : `⚠️ Получатели не настроены. Нажмите <strong>«⚡ Подключить авто»</strong> на телефоне каждого родителя.`}
+              </div>
+              ${(() => {
+                const ids = App.getParentTelegramChatIds ? App.getParentTelegramChatIds() : [];
+                if (!ids.length) return '';
+                return `<div class="row" style="flex-wrap:wrap;gap:6px;">${ids.map(id => `<span class="badge-pill" style="gap:6px;">ID ${escapeHtml(id)} <button type="button" onclick="App.removeTelegramParentId('${escapeHtml(id)}')" style="font-weight:800;color:var(--rose-text);" aria-label="Удалить ID">✕</button></span>`).join('')}</div>`;
+              })()}
+              <details class="method-acc" style="padding:11px 13px;"><summary><span style="font-size:14px;">📖 Простая инструкция для мамы и папы</span><span class="acc-chevron">▼</span></summary><div class="method-acc-body" style="font-size:13.5px;"><div>1. <strong>Обязательно</strong> зайдите в чат с ботом в Telegram и нажмите <strong>Старт</strong> (иначе бот не имеет права писать вам).</div><div>2. Откройте «Ачивки» через кнопку бота (внутри Telegram) и нажмите <strong>«⚡ Подключить авто»</strong> — ваш ID добавится в общий семейный список.</div><div>3. Повторите на втором телефоне. Если кто-то открыл в браузере — вставьте ID из <code>@userinfobot</code> ниже и нажмите <strong>«Сохранить»</strong>.</div></div></details>
+              <textarea id="tg-parent-ids-input" class="input input-sm" rows="2" placeholder="ID родителей через запятую, например: 83855182, 123456789">${escapeHtml((App.getParentTelegramChatIds ? App.getParentTelegramChatIds() : []).join(', '))}</textarea>
               <div class="grid-3">
                 <button type="button" onclick="App.autoLinkTelegramParentId()" class="btn btn-accent btn-xs">⚡ Подключить авто</button>
                 <button type="button" onclick="App.saveParentTelegramIds()" class="btn btn-setup btn-xs">💾 Сохранить</button>
-                <button type="button" onclick="App.addCurrentTelegramId()" class="btn btn-soft btn-xs">➕ Мой ID</button>
+                <button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">📨 Тест всем</button>
               </div>
             </div>
             <div class="card col mb-4"><div class="h3">🌗 Тема оформления</div><div class="grid-3">${[['light','☀️ День'],['night','🌙 Ночь'],['auto','🌗 Авто']].map(([m,l]) => `<button type="button" onclick="AchivkiAPI.updateSettings({theme:{mode:'${m}'}})" class="chip ${state.theme.mode===m?'active-setup':''}" style="text-align:center;">${l}</button>`).join('')}</div>
@@ -4556,17 +4569,26 @@ service cloud.firestore {
 }`;
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">🛡️ Правила Firestore</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div><p class="txt-info txt-muted">Вставьте в Firebase Console → Firestore Database → Rules вместо тестового режима:</p><pre style="background:var(--surface-soft);padding:12px;border-radius:14px;font-size:12px;overflow-x:auto;margin:0;">${escapeHtml(rules)}</pre><button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm">Закрыть</button></div></div>`;
         },
-        getTelegramWebAppChatId() {
+        getTelegramWebAppUser() {
           try {
             const tg = window.Telegram && window.Telegram.WebApp;
-            const uid = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id;
-            return uid ? String(uid).trim() : '';
-          } catch (e) { return ''; }
+            const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+            if (!u || !u.id) return null;
+            return {
+              id: String(u.id).trim(),
+              name: [u.first_name, u.last_name].filter(Boolean).join(' ').trim() || (u.username ? '@' + u.username : 'Родитель')
+            };
+          } catch (e) { return null; }
+        },
+        getTelegramWebAppChatId() {
+          const u = this.getTelegramWebAppUser();
+          return u ? u.id : '';
         },
         autoLinkTelegramParentId() {
-          const detected = this.getTelegramWebAppChatId();
+          const u = this.getTelegramWebAppUser();
+          const detected = u ? u.id : '';
           if (!detected) {
-            showToast('Откройте «Ачивки» внутри бота Telegram, чтобы ID подставился сам');
+            showToast('Откройте «Ачивки» через кнопку/меню бота в Telegram — тогда ID определится сам');
             return false;
           }
           if (!state.notifSettings) state.notifSettings = {};
@@ -4576,9 +4598,20 @@ service cloud.firestore {
           state.notifSettings.tgChatId = cur[0] || '';
           state.notifSettings.tgEnabled = true;
           saveState({ fast: true }); render();
-          this.sendTelegramNotif(`🔔 «Ачивки» подключены к этому чату (ID ${detected})! Семья: ${state.familyCode || 'без кода'}.`);
-          showToast(`✅ ID ${detected} подключён и проверен!`);
+          this.sendTelegramNotif(`🔔 «Ачивки» подключены для ${u.name} (ID ${detected}). Семья: ${state.familyCode || 'без кода'}.`);
+          showToast(`✅ ${u.name} (ID ${detected}) добавлен и проверен!`);
           return true;
+        },
+        removeTelegramParentId(idToRemove) {
+          const target = String(idToRemove || '').trim();
+          if (!target) return;
+          if (!state.notifSettings) state.notifSettings = {};
+          const cur = this.getParentTelegramChatIds().filter(x => x !== target);
+          state.notifSettings.tgChatIds = cur;
+          state.notifSettings.tgChatId = cur[0] || '';
+          state.notifSettings.tgEnabled = cur.length > 0;
+          saveState({ fast: true }); render();
+          showToast(`ID ${target} удалён из списка`);
         },
         getParentTelegramChatIds() {
           const ns = state.notifSettings || {};
