@@ -1321,7 +1321,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.10';
+      const APP_BUILD = '5.4.11';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2172,6 +2172,14 @@
         merged.rewardRequests = mergeItemArrays(L.rewardRequests, R.rewardRequests);
         merged.proposals = mergeItemArrays(L.proposals, R.proposals);
         const delIds = Array.from(new Set([...(Array.isArray(R.deletedHistoryIds) ? R.deletedHistoryIds : []), ...(Array.isArray(L.deletedHistoryIds) ? L.deletedHistoryIds : [])])).slice(-200);
+        // Защита баланса от тихого отката при открытии на втором устройстве:
+        // если у одной из сторон нет локальной правки economyAt, не даём более старому/меньшему tokens затереть актуальный
+        const lClosedCount = Object.values(mergedDays).filter(d => d && d.closed && !d.skipped && !d.vacation).length;
+        const lTokens = Number(L.tokens) || 0;
+        const rTokens = Number(R.tokens) || 0;
+        if (lClosedCount > 0 && Math.abs(lTokens - rTokens) > 0 && (Number(state._syncMeta && state._syncMeta.economyAt) || 0) === 0) {
+          if (rTokens > lTokens) merged.tokens = rTokens;
+        }
         merged.deletedHistoryIds = delIds;
         merged.history = mergeHistoryArrays(L.history, R.history, new Set(delIds));
         merged.claimedMedals = { ...(R.claimedMedals || {}), ...(L.claimedMedals || {}) };
@@ -4590,7 +4598,7 @@ service cloud.firestore {
               fetch(url, {
                 method: 'POST', mode: 'no-cors',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ chat_id: chatId, text: String(text || '') })
+                body: JSON.stringify({ chat_id: chatId, chat_ids: chatIds, family_code: state.familyCode || '', text: String(text || '') })
               }).catch(() => {});
             });
             return true;
@@ -4688,7 +4696,8 @@ service cloud.firestore {
           if (state.notifSettings && state.notifSettings.webPushEnabled && 'Notification' in window && Notification.permission === 'granted') {
             try { new Notification('Ачивки', { body: 'Пора отметить дела и получить жетоны! 🪙' }); } catch (e) {}
           }
-          showToast(sentTg ? '🔔 Тест отправлен в Telegram-бот!' : '🔔 Пора отметить дела и получить жетоны! 🪙');
+          const ids = this.getParentTelegramChatIds ? this.getParentTelegramChatIds() : [];
+          showToast(sentTg ? `🔔 Тест отправлен в Telegram (${ids.join(', ')})!` : '🔔 ID не указан — нажмите «⚡ Подключить авто»');
         },
         confirmReopenDay(dStr) {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">✏️ Пересмотреть итоги дня?</h3><p class="txt-info txt-muted">Начисленные за сегодня жетоны и отметка завершения дня отменятся — вы сможете поправить дела и подвести итоги заново.</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.reopenTodayDay('${dStr}')" class="btn btn-amber btn-sm">Пересмотреть</button></div></div></div>`;
