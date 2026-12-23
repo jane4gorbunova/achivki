@@ -481,7 +481,7 @@
             '🎧 Тёплый ночник или аудиосказка'
           ],
           techniques: [
-            { icon: '🎫', title: 'Пропуск перед сном', desc: '1–2 билетика на вечер для 1 спокойного обращения (попить, обнять). Неиспользованный утром даёт бонус, а доп. пропуск можно «купить» за 1 🪙 из заработанных жетонов.' },
+            { icon: '🪙', title: 'Пропуск перед сном за жетон', desc: 'Если ребёнок уже лёг, но хочет попить, обняться или позвать родителя — 1 спокойное обращение стоит 1 🪙 из заработанных жетонов (но не более 2 🪙 за вечер).' },
             { icon: '🪑', title: 'Метод стула', desc: 'Сидите рядом и отодвигайтесь к двери каждые 2–3 дня.' },
             { icon: '👀', title: 'Спокойные проверки', desc: 'Короткий спокойный визит через 5, затем через 10 минут.' }
           ]
@@ -857,7 +857,7 @@
           <div class="col" style="gap:12px;">
             <div class="info-flat info-sky"><strong>Доказательная сомнология (AAP / AASM)</strong> — справочник для навыка «Самостоятельное засыпание». Без штрафов и пугалок.</div>
             <div class="card col" style="gap:6px;"><div class="h3">Гигиена сна</div><div class="txt-info txt-muted">• За 60 минут до сна — без экранов.<br/>• Прохладная комната (18–21 °C) и тусклый тёплый ночник.<br/>• Короткий предсказуемый ритуал перед кроватью.</div></div>
-            <div class="card col" style="gap:6px;"><div class="h3">3 мягкие техники</div><div class="txt-info">• <strong>Пропуск перед сном (Bedtime Pass):</strong> 1–2 билетика на вечер на одно спокойное обращение (попить, обнять). Неиспользованный утром даёт бонус; при желании дополнительный пропуск можно «купить» за 1 🪙 из заработанных жетонов.<br/>• <strong>Метод стула (Camping Out):</strong> родитель сидит рядом и постепенно отодвигается к двери.<br/>• <strong>Спокойные проверки (Check-in):</strong> короткий спокойный визит через 5, затем через 10 минут.</div></div>
+            <div class="card col" style="gap:6px;"><div class="h3">3 мягкие техники</div><div class="txt-info">• <strong>Пропуск перед сном за жетон:</strong> если ребёнок уже лёг, но хочет попить, обняться или позвать родителя — 1 спокойное обращение стоит 1 🪙 из заработанных жетонов, но <strong>не более 2 🪙 за вечер</strong>.<br/>• <strong>Метод стула (Camping Out):</strong> родитель сидит рядом и постепенно отодвигается к двери.<br/>• <strong>Спокойные проверки (Check-in):</strong> короткий спокойный визит через 5, затем через 10 минут.</div></div>
             <a class="source-link-card" href="https://sleepeducation.org/healthy-sleep/healthy-sleep-habits/" target="_blank" rel="noopener noreferrer"><div class="source-link-title"><span>AASM / Sleep Education — Здоровый сон</span><span>↗</span></div><div class="source-link-desc">Рекомендации Американской академии медицины сна.</div></a>
           </div>
         `;
@@ -1150,21 +1150,29 @@
           if (info.consequenceTriggered && consequenceId) {
             const f = state.consequences.find(c => c.id === consequenceId); if (f) cTitle = `${f.icon} ${f.title}`;
           }
+          const prevStreak = state.streak || 0;
+          let weekBonusAwarded = 0;
+          let weekBonusHistId = null;
           if (day.skillDone && !state.skillContract.skipped) state.skillContract.completedDays = (state.skillContract.completedDays||0) + 1;
-          Object.assign(day, { closed: true, skipped: false, vacation: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
+          const dayHistId = 'h_d_' + Date.now();
+          Object.assign(day, { closed: true, skipped: false, vacation: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, prevStreak, dayHistId, weekBonusAwarded: 0, weekBonusHistId: null, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
           state.tokens += info.earned;
           if (!info.consequenceTriggered && (info.earned > 0 || info.activeCount === 0)) {
             state.streak += 1;
             if (state.streak > 0 && state.streak % 7 === 0 && state.rules.weekBonusTokens > 0) {
-              state.tokens += state.rules.weekBonusTokens;
-              state.history.unshift({ id: 'h_w_' + Date.now(), date: dStr, type: 'bonus', title: `🔥 Неделя без пропусков (${state.streak} дн.)`, delta: state.rules.weekBonusTokens, note: 'Бонус за регулярность' });
-              showToast(`🔥 Неделя без пропусков! +${state.rules.weekBonusTokens} 🪙`);
+              weekBonusAwarded = state.rules.weekBonusTokens;
+              weekBonusHistId = 'h_w_' + Date.now();
+              day.weekBonusAwarded = weekBonusAwarded;
+              day.weekBonusHistId = weekBonusHistId;
+              state.tokens += weekBonusAwarded;
+              state.history.unshift({ id: weekBonusHistId, date: dStr, type: 'bonus', title: `🔥 Неделя без пропусков (${state.streak} дн.)`, delta: weekBonusAwarded, note: 'Бонус за регулярность' });
+              showToast(`🔥 Неделя без пропусков! +${weekBonusAwarded} 🪙`);
             }
           } else if (useFreeze && state.freezesOwned > 0 && state.streak > 0) {
             state.freezesOwned -= 1; day.frozen = true; showToast('🧊 Заморозка спасла серию!');
           } else { state.streak = 0; }
           state.history.unshift({
-            id: 'h_d_' + Date.now(), date: dStr, type: info.consequenceTriggered ? 'consequence' : 'day_summary',
+            id: dayHistId, date: dStr, type: info.consequenceTriggered ? 'consequence' : 'day_summary',
             title: `Итог дня: ${info.done} из ${info.activeCount} (${info.pct}%)`, delta: info.earned,
             note: info.consequenceTriggered ? (cTitle ? `Последствие: ${cTitle}` : 'Последствие из согласованного списка') : (day.note || (info.earned > 0 ? 'Отличная работа!' : 'Завтра получится лучше!'))
           });
@@ -1193,8 +1201,48 @@
         logOutOfContract({ type, title, delta = 0, note = '' }) {
           const d = type === 'bonus' ? Math.max(1, Number(delta) || 1) : 0;
           if (type === 'bonus') state.tokens += d;
-          state.history.unshift({ id: 'h_e_' + Date.now(), date: todayStr(), type: type === 'bonus' ? 'bonus' : 'consequence', title: title || (type === 'bonus' ? 'Супер-бонус' : 'Внеплановое последствие'), delta: d, note });
-          saveState(); if (type === 'bonus') playGentleChime(); render(); return true;
+          state.history.unshift({ id: 'h_e_' + Date.now(), date: todayStr(), type: type === 'bonus' ? 'bonus' : 'consequence', isExtra: true, title: title || (type === 'bonus' ? 'Супер-бонус' : 'Внеплановое последствие'), delta: d, note });
+          saveState({ fast: true }); if (type === 'bonus') playGentleChime(); render(); return true;
+        },
+        deleteOutOfContractEvent(histId) {
+          const idx = (state.history || []).findIndex(h => h.id === histId);
+          if (idx === -1) return false;
+          const item = state.history[idx];
+          const isRemovable = item.isExtra || String(item.id || '').startsWith('h_e_');
+          if (!isRemovable) return false;
+          if (item.type === 'bonus' && Number(item.delta) > 0) {
+            state.tokens = Math.max(0, (state.tokens || 0) - Number(item.delta));
+          }
+          state.history.splice(idx, 1);
+          saveState({ fast: true }); render();
+          showToast(item.type === 'bonus' && item.delta > 0 ? `Убрано −${item.delta} 🪙 и удалено из истории` : 'Запись удалена из истории');
+          return true;
+        },
+        reopenTodayDay(dateStr) {
+          const dStr = dateStr || todayStr();
+          if (dStr !== todayStr()) { showToast('Пересмотреть можно только текущий день'); return false; }
+          const day = state.days[dStr];
+          if (!day || !day.closed || day.vacation) return false;
+          if (!day.skipped) {
+            const subTokens = (Number(day.tokensEarned) || 0) + (Number(day.weekBonusAwarded) || 0);
+            if (subTokens > 0) state.tokens = Math.max(0, (state.tokens || 0) - subTokens);
+            if (day.frozen) state.freezesOwned = (state.freezesOwned || 0) + 1;
+            if (typeof day.prevStreak === 'number') state.streak = day.prevStreak;
+            else if (day.tokensEarned > 0 && state.streak > 0) state.streak -= 1;
+            if (day.skillDone && !state.skillContract.skipped && (state.skillContract.completedDays || 0) > 0) {
+              state.skillContract.completedDays -= 1;
+            }
+          }
+          state.history = (state.history || []).filter(h => {
+            if (day.dayHistId && h.id === day.dayHistId) return false;
+            if (day.weekBonusHistId && h.id === day.weekBonusHistId) return false;
+            if (h.date === dStr && (String(h.title || '').startsWith('Итог дня:') || String(h.title || '').startsWith('⏸️ Оценка дня пропущена'))) return false;
+            return true;
+          });
+          Object.assign(day, { closed: false, skipped: false, frozen: false, tokensEarned: 0, consequenceTriggered: false, consequenceId: null, consequenceTitle: '', weekBonusAwarded: 0, weekBonusHistId: null, dayHistId: null });
+          saveState({ fast: true }); render();
+          showToast('✏️ Итоги дня отменены — можно отметить заново');
+          return true;
         },
         setGoalReward(id) { state.goalRewardId = state.goalRewardId === id ? null : id; saveState(); render(); if (state.goalRewardId) showToast('⭐ Цель обновлена'); return state.goalRewardId; },
         buyReward(id) {
@@ -1235,7 +1283,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.3';
+      const APP_BUILD = '5.4.4';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2110,7 +2158,7 @@
 
       function renderIfSelfieVisible() {
         try {
-          if (state.step === 's1_contract' || state.step === 's2_contract' || (state.activeTab === 'more' && state.moreSection === 'child_contract')) {
+          if (state.step === 's1_contract' || state.step === 's2_contract' || (state.activeTab === 'more' && (state.moreSection === 'child_contract_1' || state.moreSection === 'child_contract_2'))) {
             if (!isUiBusyForRemoteApply()) render();
           }
         } catch (e) {}
@@ -3380,15 +3428,18 @@
           ${!state.skillContract.skipped?`<div class="info-flat info-sky col mb-4" style="gap:10px;"><div class="row-between"><div><div class="fw-extra" style="font-size:12.5px;text-transform:uppercase;">🌱 Новый навык</div><div class="fw-extra">${escapeHtml(getActiveSkillTitle())}</div><div style="font-size:14px;">Прогресс: ${state.skillContract.completedDays||0} / ${state.skillContract.targetDays} дн.</div></div><button type="button" onclick="App.toggleSkillToday('${dStr}')" class="status-circle ${day.skillDone?'status-done':'status-todo'}">${day.skillDone?'✓':''}</button></div>${(state.skillContract.completedDays||0) >= (state.skillContract.targetDays||7) ? `<div class="info-flat info-accent row-between" style="padding:10px 12px;"><span class="fw-bold" style="font-size:13.5px;">🎉 Цель достигнута! Перенести навык в рутину?</span>${!isChild?`<button type="button" onclick="App.promoteSkillToRoutine()" class="btn btn-accent btn-xs">Перенести</button>`:''}</div>` : (!isChild ? `<div style="text-align:right;"><button type="button" onclick="App.promoteSkillToRoutine()" class="text-link-inline" style="margin-top:0;font-size:13.5px;">Навык освоен — перенести в рутину →</button></div>` : '')}</div>`:''}
           <div class="col mb-4">
             ${day.vacation||isVac ? `<div class="info-flat info-sky fw-extra" style="text-align:center;">🏖️ День в режиме отпуска!</div>`
-            : day.skipped ? `<div class="info-flat fw-extra" style="text-align:center;">⏸️ Пауза дня (${escapeHtml(day.skipReason||'пауза')})</div>`
-            : day.closed ? `<div class="info-flat ${day.consequenceTriggered?'info-amber':'info-accent'} col" style="text-align:center;gap:4px;"><div class="fw-extra">${day.consequenceTriggered?'⚠️ Последствие из согласованного списка (жетоны не сгорают)':`✅ День завершён! +${day.tokensEarned} 🪙`}</div>${day.consequenceTitle?`<div class="txt-info">${escapeHtml(day.consequenceTitle)}</div>`:''}</div>`
+            : day.skipped ? `<div class="info-flat col" style="text-align:center;gap:8px;"><div class="fw-extra">⏸️ Пауза дня (${escapeHtml(day.skipReason||'пауза')})</div>${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
+            : day.closed ? `<div class="info-flat ${day.consequenceTriggered?'info-amber':'info-accent'} col" style="text-align:center;gap:6px;"><div class="fw-extra">${day.consequenceTriggered?'⚠️ Последствие из согласованного списка (жетоны не сгорают)':`✅ День завершён! +${day.tokensEarned} 🪙`}</div>${day.consequenceTitle?`<div class="txt-info">${escapeHtml(day.consequenceTitle)}</div>`:''}${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;margin-top:4px;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
             : isChild ? `<div class="info-flat info-accent" style="text-align:center;">✨ Отмечай дела — вечером родитель проверит и начислит жетоны!</div>`
             : `<button type="button" onclick="App.openEvaluateModal('${dStr}')" class="btn btn-accent btn-full">Подвести итоги дня 🪙</button><button type="button" onclick="App.openSkipDayModal('${dStr}')" class="btn btn-soft btn-full btn-sm">⏸️ Пауза / Пропустить день</button>`}
             ${!isChild ? `<div class="grid-2"><button type="button" onclick="App.openExtraModal()" class="btn btn-amber btn-sm">+ Вне договора</button><button type="button" onclick="App.switchTab('shop')" class="btn btn-sky btn-sm">🎁 В Магазин</button></div>`
             : `<button type="button" onclick="App.openProposalModal('task')" class="btn btn-setup btn-full btn-sm">💡 Предложить изменение в делах</button><button type="button" onclick="App.switchTab('shop')" class="btn btn-sky btn-full btn-sm">🎁 В Магазин наград</button>`}
           </div>
           <h3 class="h3 mb-3">История</h3>
-          ${state.history.length===0?`<div class="info-flat txt-muted" style="text-align:center;">Пока пусто — честный старт с нуля!</div>`:`<div class="col">${state.history.slice(0,6).map(h => `<div class="card row-between" style="padding:12px 14px;"><div><div class="fw-bold" style="font-size:15px;">${escapeHtml(h.title)}</div><div class="txt-muted" style="font-size:13px;">${formatHumanDate(h.date)}${h.note?' · '+escapeHtml(h.note):''}</div></div>${h.delta!==0?`<span class="badge-pill">${h.delta>0?'+'+h.delta:h.delta} 🪙</span>`:''}</div>`).join('')}</div>`}
+          ${state.history.length===0?`<div class="info-flat txt-muted" style="text-align:center;">Пока пусто — честный старт с нуля!</div>`:`<div class="col">${state.history.slice(0,8).map(h => {
+      const canDel = !isChild && (h.isExtra || String(h.id || '').startsWith('h_e_'));
+      return `<div class="card row-between" style="padding:12px 14px;"><div style="min-width:0;flex:1;"><div class="fw-bold" style="font-size:15px;">${escapeHtml(h.title)}</div><div class="txt-muted" style="font-size:13px;">${formatHumanDate(h.date)}${h.note?' · '+escapeHtml(h.note):''}</div></div><div class="row" style="gap:6px;flex-shrink:0;">${h.delta!==0?`<span class="badge-pill">${h.delta>0?'+'+h.delta:h.delta} 🪙</span>`:''}${canDel?`<button type="button" onclick="App.confirmDeleteExtra('${h.id}')" class="icon-btn" style="width:32px;height:32px;font-size:14px;" title="Убрать запись">✕</button>`:''}</div></div>`;
+    }).join('')}</div>`}
         `;
       }
 
@@ -3535,12 +3586,11 @@
               <div class="grid-3 mb-4"><button type="button" onclick="App.openProposalModal('task')" class="btn btn-setup btn-xs">+ Дело</button><button type="button" onclick="App.openProposalModal('reward')" class="btn btn-amber btn-xs">+ Награда</button><button type="button" onclick="App.openProposalModal('consequence')" class="btn btn-sky btn-xs">+ Последствие</button></div>
               ${state.proposals.length===0?`<div class="info-flat txt-muted" style="text-align:center;">Пока нет предложений!</div>`:`<div class="col">${state.proposals.map(p => `<div class="card col" style="gap:6px;padding:13px;"><div class="row-between"><span class="badge-pill">${catL[p.category]} · ${actL[p.action]}</span><span class="badge-pill ${p.status==='approved'?'status-pill-approved':p.status==='declined'?'status-pill-declined':'status-pill-pending'}" style="font-size:12px;">${p.status==='approved'?'✅ Одобрено':p.status==='declined'?'💬 Обсудим':'⏳ Ждёт'}</span></div><div class="fw-bold">${escapeHtml(p.icon)} ${escapeHtml(p.title)}${p.cost?` (${p.cost} 🪙)`:''}</div>${p.parentReply?`<div class="info-flat" style="padding:8px 10px;font-size:13.5px;"><strong>Ответ:</strong> ${escapeHtml(p.parentReply)}</div>`:''}</div>`).join('')}</div>`}`;
           }
-          if (sec === 'child_contract') {
+          if (sec === 'child_contract_1' || sec === 'child_contract') {
             const sel = getSelectedTasks(), selRew = getSelectedRewards(), selCons = getSelectedConsequences();
             const pl = getDayPlanSummary(todayStr()), r = state.rules;
-            const sc = state.skillContract;
             return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
-              <h2 class="h2 mb-3">📜 Наш договор</h2>
+              <h2 class="h2 mb-3">📜 Договор №1: Рутина</h2>
               <div class="col" style="gap:12px;">
                 <div class="card col" style="gap:6px;"><div class="h3">1. Дела (${sel.length})</div>${sel.map(t => `<div class="txt-info">${escapeHtml(t.icon)} ${escapeHtml(t.title)} <span class="txt-muted">(${formatSchedule(t)})</span></div>`).join('')}</div>
                 <div class="card col" style="gap:6px;"><div class="h3">2. Жетоны и огонёк 🔥</div><div class="txt-info">Сделай <strong>${pl.twoRange}</strong> → <strong>2 🪙</strong> · <strong>${pl.oneRange}</strong> → <strong>1 🪙</strong> · <strong>${pl.consRange}</strong> → последствие.</div><div class="txt-muted" style="font-size:13.5px;">Огонёк горит за 1–2 🪙. Заработанные жетоны не сгорают! 🧊 <strong>Заморозка (${r.freezeCost} 🪙 в Магазине)</strong> спасает огонёк 🔥, если день не задался (последствие или 0 жетонов).</div></div>
@@ -3548,22 +3598,28 @@
                 <div class="card col" style="gap:6px;"><div class="h3">4. Награды (${selRew.length})</div>${selRew.map(rw => `<div class="row-between txt-info"><span>${escapeHtml(rw.icon)} ${escapeHtml(formatRewardTitle(rw))}</span><strong>${rw.cost} 🪙</strong></div>`).join('')}</div>
                 <div class="card col" style="gap:6px;"><div class="h3">5. Последствия</div>${selCons.map(c => `<div class="txt-info">${escapeHtml(c.icon)} ${escapeHtml(c.title)}</div>`).join('')}</div>
                 <div class="card col" style="gap:6px;"><div class="h3">6. Вне договора</div><div class="txt-info">🌟 Внеплановые добрые дела, инициатива и успехи (например, помощь без просьбы, олимпиада, соревнования и др.) → бонус.</div><div class="txt-info">🛡️ Нарушение безопасности или уважения → внеплановое последствие.</div></div>
-                ${!sc.skipped ? (() => {
-                  const skObj = SKILLS_CATALOG.find(x => x.id === sc.skillId);
-                  return `<div class="card col" style="gap:8px;border-color:var(--sky);background:var(--sky-soft);">
-                    <div class="row-between"><div class="h3">🌱 Договор №2: Новый навык</div><span class="badge-pill" style="background:var(--sky-solid);color:#FFF;">${sc.completedDays||0} / ${sc.targetDays||7} дн.</span></div>
-                    <div class="txt-info"><strong>${escapeHtml(getActiveSkillTitle())}</strong> — тренируем без штрафов и последствий!</div>
-                    ${skObj && skObj.kidSteps ? `<div class="col" style="gap:6px;">${skObj.kidSteps.map((st, idx) => `<div class="skill-step-row"><span class="skill-step-num">${idx+1}</span><span>${escapeHtml(st)}</span></div>`).join('')}</div>` : ''}
-                    <div class="txt-info">🏆 Особая награда за цель: <strong>${escapeHtml((sc.customRewardTitle||'').trim()||'Особая награда')}</strong></div>
-                    ${sc.selfieData ? `<img src="${sc.selfieData}" alt="Селфи договора по навыку" style="width:100%;height:170px;object-fit:cover;border-radius:16px;border:1.5px solid var(--border);" />` : (sc.signed ? `<div class="txt-muted" style="font-size:13px;">✍️ Подписано ${escapeHtml(formatHumanDate(sc.signedAt||todayStr()))}</div>` : `<div class="txt-muted" style="font-size:13px;">Ещё не подписано с родителем</div>`)}
-                  </div>`;
-                })() : `<div class="info-flat txt-muted" style="font-size:14px;">🌱 Договор №2 (новый навык) пока не подключён — его можно добавить вместе с родителем позже.</div>`}
-                <div class="card col" style="gap:6px;"><div class="h3">📸 Подписание</div>${state.routineContract.selfieData?`<img src="${state.routineContract.selfieData}" alt="Селфи" style="width:100%;height:180px;object-fit:cover;border-radius:16px;" />`:(state.routineContract.hasSelfie?`<div class="txt-muted" style="font-size:13px;">📸 Селфи загружается…</div>`:`<div class="txt-info txt-muted">${state.routineContract.signed ? 'Подписано именами ✓' : 'Пока не подписано'}</div>`)}</div>
+                ${state.routineContract.selfieData ? `<img src="${state.routineContract.selfieData}" alt="Селфи договора" style="width:100%;height:180px;object-fit:cover;border-radius:18px;border:1.5px solid var(--border);" />` : ''}
               </div>`;
+          }
+          if (sec === 'child_contract_2') {
+            const sc = state.skillContract;
+            const skObj = SKILLS_CATALOG.find(x => x.id === sc.skillId);
+            return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+              <h2 class="h2 mb-3">🌱 Договор №2: Навык</h2>
+              ${!sc.skipped ? `<div class="col" style="gap:12px;">
+                <div class="card col" style="gap:8px;border-color:var(--sky);background:var(--sky-soft);">
+                  <div class="row-between"><div class="h3">${escapeHtml(getActiveSkillTitle())}</div><span class="badge-pill" style="background:var(--sky-solid);color:#FFF;">${sc.completedDays||0} / ${sc.targetDays||7} дн.</span></div>
+                  <div class="txt-info">Тренируем спокойно, без штрафов и последствий!</div>
+                </div>
+                ${skObj && skObj.kidSteps ? `<div class="card col" style="gap:6px;"><div class="h3">Мои шаги</div>${skObj.kidSteps.map((st, idx) => `<div class="skill-step-row"><span class="skill-step-num">${idx+1}</span><span>${escapeHtml(st)}</span></div>`).join('')}</div>` : ''}
+                <div class="card col" style="gap:6px;"><div class="h3">🏆 Особая награда за цель</div><div class="txt-info"><strong>${escapeHtml((sc.customRewardTitle||'').trim()||'Особая награда')}</strong> (после ${sc.targetDays||7} дн.)</div></div>
+                ${sc.selfieData ? `<img src="${sc.selfieData}" alt="Селфи договора по навыку" style="width:100%;height:190px;object-fit:cover;border-radius:18px;border:1.5px solid var(--border);" />` : (sc.signed ? `<div class="info-flat txt-muted" style="font-size:14px;">✍️ Подписано ${escapeHtml(formatHumanDate(sc.signedAt||todayStr()))}</div>` : `<div class="info-flat txt-muted" style="font-size:14px;">Ещё не подписано с родителем</div>`)}
+              </div>` : `<div class="info-flat txt-muted" style="font-size:14.5px;">🌱 Договор №2 (новый навык) пока не подключён — его можно добавить вместе с родителем позже.</div>`}`;
           }
           return `<h2 class="h2 mb-4">Ещё (Ребёнок)</h2><div class="col">
             <button type="button" onclick="App.setMore('child_proposals')" class="card row-between" style="text-align:left;border-color:var(--setup);background:var(--setup-soft);"><div class="row"><span style="font-size:24px;">💡</span><div><div class="fw-bold">Мои предложения к договору</div><div class="txt-muted" style="font-size:13px;">Дела, награды, последствия</div></div></div><span class="badge-pill">${state.proposals.length}</span></button>
-            <button type="button" onclick="App.setMore('child_contract')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Посмотреть наш договор</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('child_contract_1')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Договор №1 (Рутина)</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('child_contract_2')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">Договор №2 (Навык)</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.openDemoModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">❓</span><span class="fw-bold">Как работают жетоны</span></div><span class="txt-muted fw-extra">→</span></button>
           </div>`;
         }
@@ -4400,6 +4456,15 @@ service cloud.firestore {
             try { new Notification('Ачивки', { body: 'Пора отметить дела и получить жетоны! 🪙' }); } catch (e) {}
           }
           showToast(sentTg ? '🔔 Тест отправлен в Telegram-бот!' : '🔔 Пора отметить дела и получить жетоны! 🪙');
+        },
+        confirmReopenDay(dStr) {
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">✏️ Пересмотреть итоги дня?</h3><p class="txt-info txt-muted">Начисленные за сегодня жетоны и отметка завершения дня отменятся — вы сможете поправить дела и подвести итоги заново.</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.reopenTodayDay('${dStr}')" class="btn btn-amber btn-sm">Пересмотреть</button></div></div></div>`;
+        },
+        confirmDeleteExtra(histId) {
+          const item = (state.history || []).find(h => h.id === histId);
+          if (!item) return;
+          const desc = item.type === 'bonus' && item.delta > 0 ? `С баланса спишется <strong>−${item.delta} 🪙</strong>, а запись «${escapeHtml(item.title)}» исчезнет из истории.` : `Запись «${escapeHtml(item.title)}» исчезнет из истории.`;
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">Убрать внеплановую запись?</h3><p class="txt-info txt-muted">${desc}</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.deleteOutOfContractEvent('${histId}')" class="btn btn-rose btn-sm">Удалить</button></div></div></div>`;
         },
         confirmExitEdit() {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">Выйти без сохранения?</h3><p class="txt-info txt-muted">Изменения, которые вы успели внести в этом редактировании, не сохранятся.</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Остаться</button><button type="button" onclick="App.exitEditWithoutSaving()" class="btn btn-rose btn-sm">Выйти</button></div></div></div>`;
