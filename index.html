@@ -697,6 +697,18 @@
               }
             });
             state.drafts = { ...createInitialState().drafts, ...(p.drafts || {}) };
+            // Всегда открываем приложение на текущем дне
+            state.selectedDate = todayStr();
+            const _nowLoad = new Date();
+            state.calendarYear = _nowLoad.getFullYear();
+            state.calendarMonth = _nowLoad.getMonth();
+            // Восстанавливаем прогресс навыка по закрытым дням с отметкой навыка
+            if (state.skillContract && !state.skillContract.skipped) {
+              const _countedSkill = countClosedSkillDays(state.days, state.skillContract);
+              if (_countedSkill > (Number(state.skillContract.completedDays) || 0)) {
+                state.skillContract.completedDays = _countedSkill;
+              }
+            }
           }
         }
       } catch (e) { state = createInitialState(); }
@@ -783,6 +795,17 @@
       const formatRewardTitle = r => r.isPiggyBank ? `${r.title} (${(r.piggyAmount||'').trim() ? r.piggyAmount + ' в местной валюте' : 'в местной валюте'})` : r.title;
       const formatMonthMedalBonus = () => state.rules.monthRewardMode === 'tokens' ? `+${state.rules.monthBonusTokens||10} 🪙` : state.rules.monthRewardMode === 'special' ? (state.rules.monthSpecialReward || 'Особая награда') : 'Медалька в коллекцию';
       const getActiveSkillTitle = () => state.skillContract.skillId === 'custom' ? ((state.skillContract.customSkillTitle||'').trim() || 'Свой супернавык') : ((SKILLS_CATALOG.find(x => x.id === state.skillContract.skillId)||{}).title || 'Новый супернавык');
+      function countClosedSkillDays(daysObj, skillContract) {
+        if (!daysObj || typeof daysObj !== 'object' || !skillContract || skillContract.skipped) return 0;
+        const resetDate = skillContract.resetAt || '';
+        let cnt = 0;
+        Object.keys(daysObj).forEach(dKey => {
+          if (resetDate && dKey <= resetDate) return;
+          const d = daysObj[dKey];
+          if (d && d.closed && !d.skipped && !d.vacation && d.skillDone) cnt++;
+        });
+        return cnt;
+      }
       const isContractSigned = t => { const o = t === 'routine' ? state.routineContract : state.skillContract; return !!(o.selfieData || ((o.parentSigText||'').trim() && (o.childSigText||'').trim())); };
       function invalidateContractSign(target, reason) {
         if (!state.onboardingDone) return;
@@ -1185,9 +1208,13 @@
           const prevStreak = state.streak || 0;
           let weekBonusAwarded = 0;
           let weekBonusHistId = null;
-          if (day.skillDone && !state.skillContract.skipped) state.skillContract.completedDays = (state.skillContract.completedDays||0) + 1;
           const dayHistId = 'h_d_' + Date.now();
           Object.assign(day, { closed: true, skipped: false, vacation: false, childSubmitted: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, prevStreak, dayHistId, weekBonusAwarded: 0, weekBonusHistId: null, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
+          if (day.skillDone && !state.skillContract.skipped) {
+            const nextCompleted = (Number(state.skillContract.completedDays) || 0) + 1;
+            const countedSkill = countClosedSkillDays(state.days, state.skillContract);
+            state.skillContract.completedDays = Math.max(nextCompleted, countedSkill);
+          }
           state.tokens += info.earned;
           if (!info.consequenceTriggered && (info.earned > 0 || info.activeCount === 0)) {
             state.streak += 1;
@@ -1321,7 +1348,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.15';
+      const APP_BUILD = '5.4.16';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -1909,6 +1936,21 @@
           }
         });
 
+        // Дела: проставляем updatedAtMs при изменении названия, иконки, расписания или выбора
+        const curTasksArr = Array.isArray(state.tasks) ? state.tasks : [];
+        const prevTasksMap = {};
+        (Array.isArray(prev.tasks) ? prev.tasks : []).forEach(it => { if (it && it.id) prevTasksMap[it.id] = it; });
+        const stripTaskMeta = (t) => { const c = { ...t }; delete c.updatedAtMs; return c; };
+        curTasksArr.forEach(it => {
+          if (!it || !it.id) return;
+          const old = prevTasksMap[it.id];
+          if (!old) {
+            it.updatedAtMs = Math.max(now, Number(it.updatedAtMs) || 0, parseIdTimestamp(it.id) || 0);
+          } else if (canonicalJson(stripTaskMeta(it)) !== canonicalJson(stripTaskMeta(old))) {
+            it.updatedAtMs = bumpTs(old.updatedAtMs);
+          }
+        });
+
         // Заявки и предложения ребёнка
         ['rewardRequests', 'proposals'].forEach(arrKey => {
           const curArr = Array.isArray(state[arrKey]) ? state[arrKey] : [];
@@ -2146,27 +2188,59 @@
         });
         merged.days = mergedDays;
 
-        // Списки дел: объединяем по id с учётом удалённых (deletedTaskIds)
+        // Страхуем прогресс навыка по закрытым дням с отметкой навыка
+        if (merged.skillContract && !merged.skillContract.skipped) {
+          const countedSkillDays = countClosedSkillDays(merged.days, merged.skillContract);
+          if (countedSkillDays > (Number(merged.skillContract.completedDays) || 0)) {
+            merged.skillContract.completedDays = countedSkillDays;
+          }
+        }
+
+        // Списки дел: честное 3-стороннее слияние по id и updatedAtMs (без отката к старой формулировке)
         const delTaskIds = Array.from(new Set([...(Array.isArray(R.deletedTaskIds) ? R.deletedTaskIds : []), ...(Array.isArray(L.deletedTaskIds) ? L.deletedTaskIds : [])])).slice(-200);
         merged.deletedTaskIds = delTaskIds;
         const delTaskSet = new Set(delTaskIds);
-        const taskMap = {};
-        const addTasks = (arr) => {
+        const lTaskMap = {}, rTaskMap = {}, bTaskMap = {};
+        const taskOrder = [];
+        const registerOrder = (arr) => {
           (Array.isArray(arr) ? arr : []).forEach(raw => {
             if (!raw || !raw.id || delTaskSet.has(raw.id)) return;
-            const cur = taskMap[raw.id];
-            if (!cur) {
-              taskMap[raw.id] = JSON.parse(JSON.stringify(raw));
-            } else {
-              // Предпочитаем запись с изменённым названием или более свежим состоянием
-              if (raw.selected && !cur.selected) taskMap[raw.id].selected = true;
-              if ((raw.title || '') !== (cur.title || '') && raw.isCustom) taskMap[raw.id] = JSON.parse(JSON.stringify(raw));
-            }
+            if (taskOrder.indexOf(raw.id) === -1) taskOrder.push(raw.id);
           });
         };
-        addTasks(R.tasks);
-        addTasks(L.tasks);
-        if (Object.keys(taskMap).length > 0) merged.tasks = Object.values(taskMap);
+        (Array.isArray(R.tasks) ? R.tasks : []).forEach(raw => { if (raw && raw.id && !delTaskSet.has(raw.id)) rTaskMap[raw.id] = raw; });
+        (Array.isArray(L.tasks) ? L.tasks : []).forEach(raw => { if (raw && raw.id && !delTaskSet.has(raw.id)) lTaskMap[raw.id] = raw; });
+        (B && Array.isArray(B.tasks) ? B.tasks : []).forEach(raw => { if (raw && raw.id) bTaskMap[raw.id] = raw; });
+        registerOrder(R.tasks);
+        registerOrder(L.tasks);
+        const stripTaskForMerge = (t) => { const c = { ...t }; delete c.updatedAtMs; return c; };
+        const mergedTasksList = [];
+        taskOrder.forEach(tid => {
+          const lt = lTaskMap[tid];
+          const rt = rTaskMap[tid];
+          const bt = bTaskMap[tid];
+          if (lt && !rt) { mergedTasksList.push(JSON.parse(JSON.stringify(lt))); return; }
+          if (rt && !lt) { mergedTasksList.push(JSON.parse(JSON.stringify(rt))); return; }
+          const lClean = canonicalJson(stripTaskForMerge(lt));
+          const rClean = canonicalJson(stripTaskForMerge(rt));
+          const lTs = Number(lt.updatedAtMs) || Number(lMeta.tasksAt) || 0;
+          const rTs = Number(rt.updatedAtMs) || Number(rMeta.tasksAt) || 0;
+          if (lClean === rClean) {
+            const pick = lTs > rTs ? lt : rt;
+            mergedTasksList.push(JSON.parse(JSON.stringify(pick)));
+            return;
+          }
+          if (bt) {
+            const bClean = canonicalJson(stripTaskForMerge(bt));
+            const lChanged = lClean !== bClean;
+            const rChanged = rClean !== bClean;
+            if (lChanged && !rChanged) { mergedTasksList.push(JSON.parse(JSON.stringify(lt))); return; }
+            if (rChanged && !lChanged) { mergedTasksList.push(JSON.parse(JSON.stringify(rt))); return; }
+          }
+          const pick = lTs > rTs ? lt : rt;
+          mergedTasksList.push(JSON.parse(JSON.stringify(pick)));
+        });
+        if (mergedTasksList.length > 0) merged.tasks = mergedTasksList;
 
         // Заявки, предложения, история, медальки — объединение без потерь
         merged.rewardRequests = mergeItemArrays(L.rewardRequests, R.rewardRequests);
@@ -2813,7 +2887,22 @@
         setLiveSyncState('off', '');
       }
 
+      let lastKnownTodayStr = todayStr();
+      function syncDateToTodayIfChanged() {
+        const curToday = todayStr();
+        if (curToday !== lastKnownTodayStr) {
+          lastKnownTodayStr = curToday;
+          state.selectedDate = curToday;
+          const now = new Date();
+          state.calendarYear = now.getFullYear();
+          state.calendarMonth = now.getMonth();
+          saveState({ skipCloud: true });
+          render();
+        }
+      }
+
       function onAppResume() {
+        syncDateToTodayIfChanged();
         if (!state.familyCode) return;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           setLiveSyncState('pending_offline', 'no_network');
@@ -4420,7 +4509,18 @@
         editC1() { window._achivkiEditBackup = JSON.stringify({ tasks: state.tasks, rewards: state.rewards, consequences: state.consequences, rules: state.rules, routineContract: state.routineContract, skillContract: state.skillContract }); state.activeTab = 'edit_c1'; state.step = 's1_tasks'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
         editC2() { window._achivkiEditBackup = JSON.stringify({ tasks: state.tasks, rewards: state.rewards, consequences: state.consequences, rules: state.rules, routineContract: state.routineContract, skillContract: state.skillContract }); state.activeTab = 'edit_c2'; state.step = 's2_skill'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
         shiftDate(d) { state.selectedDate = shiftDateStr(state.selectedDate||todayStr(), d); saveState({ skipCloud: true }); render(); },
-        toggleSkillToday(dStr) { const d = AchivkiAPI.getDayState(dStr); d.skillDone = !d.skillDone; if (d.skillDone) playGentleChime(); saveState(); render(); },
+        toggleSkillToday(dStr) {
+          const d = AchivkiAPI.getDayState(dStr);
+          d.skillDone = !d.skillDone;
+          if (d.skillDone) playGentleChime();
+          if (d.closed && !d.skipped && !d.vacation && state.skillContract && !state.skillContract.skipped) {
+            const cur = Number(state.skillContract.completedDays) || 0;
+            state.skillContract.completedDays = Math.max(0, cur + (d.skillDone ? 1 : -1));
+            const counted = countClosedSkillDays(state.days, state.skillContract);
+            if (counted > state.skillContract.completedDays) state.skillContract.completedDays = counted;
+          }
+          saveState({ fast: true }); render();
+        },
         shiftCal(d) { state.calendarMonth += d; if (state.calendarMonth < 0) { state.calendarMonth = 11; state.calendarYear--; } else if (state.calendarMonth > 11) { state.calendarMonth = 0; state.calendarYear++; } render(); },
         setQtFilter(f) { state.qtFilter = f; render(); },
         toggleRem(id) { const r = state.reminders.find(x => x.id === id); if (r) { r.enabled = !r.enabled; saveState(); render(); } },
@@ -4432,6 +4532,7 @@
           state.skillContract.skipped = true;
           state.skillContract.skillEnabled = false;
           state.skillContract.completedDays = 0;
+          state.skillContract.resetAt = todayStr();
           saveState({ fast: true }); playGentleChime(); launchConfetti(); render();
           showToast(`🌟 Навык «${title}» перенесён в рутину!`);
         },
