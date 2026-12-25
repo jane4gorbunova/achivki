@@ -136,6 +136,24 @@
       background: var(--bg); border-bottom: 1.5px solid var(--border);
     }
     .app-header .badge-pill { padding: 4px 7px; font-size: 12.5px; }
+    .profile-switcher-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      max-width: 215px; padding: 4px 10px 4px 8px; border-radius: 12px;
+      background: var(--surface-soft); border: 1.5px solid var(--border);
+      font-size: 15px; font-weight: 800; line-height: 1.25; color: var(--text-primary);
+      text-align: left; transition: transform 0.1s ease, filter 0.12s ease;
+    }
+    .profile-switcher-btn:active { transform: scale(0.97); filter: brightness(0.93); }
+    .profile-switcher-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .profile-switcher-caret { font-size: 12px; color: var(--text-secondary); flex-shrink: 0; }
+    .switcher-child-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      width: 100%; padding: 11px 13px; border-radius: 16px; text-align: left;
+      background: var(--surface); border: 1.5px solid var(--border);
+      transition: transform 0.1s ease, border-color 0.15s ease;
+    }
+    .switcher-child-row.active { border-color: var(--setup); background: var(--setup-soft); }
+    .switcher-child-row:active { transform: scale(0.985); }
     .sync-pill {
       display: inline-flex; align-items: center; gap: 4px;
       padding: 2px 7px; border-radius: 9999px; font-size: 11px; font-weight: 800; line-height: 1.25;
@@ -713,8 +731,377 @@
         }
       } catch (e) { state = createInitialState(); }
 
+
+      // =======================================================================
+      // МОДУЛЬ v6.0: МУЛЬТИПРОФИЛЬ, РОЛИ/ИНВАЙТЫ, КАТАЛОГ, АВТОРСТВО
+      // =======================================================================
+      const CHILD_SCOPED_KEYS = [
+        'profile', 'tasks', 'routineContract', 'skillContract',
+        'startingTokens', 'tokens', 'streak', 'freezesOwned', 'goalRewardId',
+        'days', 'history', 'deletedHistoryIds', 'deletedTaskIds', 'claimedMedals',
+        'rewardRequests', 'proposals'
+      ];
+      const FAMILY_SCOPED_KEYS = [
+        'familyCode', 'lastCloudSyncAt', 'rules', 'vacation',
+        'rewards', 'consequences', 'parentPin', 'theme', 'reminders', 'notifSettings'
+      ];
+      const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+      const DELETE_TTL_MS = 48 * 60 * 60 * 1000;
+
+      function cloneObj(v) { return JSON.parse(JSON.stringify(v)); }
+      function defaultObserverPerms() { return { dailyOps: true, approveRewards: false, extendedEdit: false }; }
+      function getLocalClientIdSafe() {
+        if (typeof AchivkiCloud !== 'undefined' && typeof AchivkiCloud.getClientId === 'function') {
+          return AchivkiCloud.getClientId();
+        }
+        let cid = safeStorage.get('achivki_client_id_v1');
+        if (!cid) {
+          cid = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+          safeStorage.set('achivki_client_id_v1', cid);
+        }
+        return cid;
+      }
+
+      function extractChildSnapshot(src) {
+        const snap = {};
+        CHILD_SCOPED_KEYS.forEach(k => { if (src[k] !== undefined) snap[k] = cloneObj(src[k]); });
+        return snap;
+      }
+      function extractFamilySnapshot(src) {
+        const snap = {};
+        FAMILY_SCOPED_KEYS.forEach(k => { if (src[k] !== undefined) snap[k] = cloneObj(src[k]); });
+        return snap;
+      }
+      function createEmptyChildRecord(id, name, birthDate) {
+        const base = createInitialState();
+        base.profile.childName = (name || '').trim() || 'Ребёнок';
+        if (birthDate) {
+          base.profile.birthDate = birthDate;
+          base.profile.birthDateText = isoToRuDate(birthDate);
+          base.profile.ageFilter = ageToFilter(calculateAge(birthDate));
+        }
+        return { id, ...extractChildSnapshot(base) };
+      }
+
+      function pruneExpiredDeletions(fam) {
+        if (!fam || !Array.isArray(fam.pendingDeletions)) return;
+        const now = Date.now();
+        fam.pendingDeletions.forEach(req => {
+          if (req && req.status === 'pending' && now >= Number(req.expiresAt || 0)) {
+            req.status = 'expired';
+          }
+        });
+      }
+
+      function ensureFamilyAccessV6(fam) {
+        if (!fam) return;
+        const selfId = getLocalClientIdSafe();
+        if (!fam.members || typeof fam.members !== 'object') fam.members = {};
+        if (!Object.keys(fam.members).length) {
+          fam.members[selfId] = {
+            id: selfId,
+            name: 'Родитель',
+            role: 'parent',
+            childScope: 'all',
+            perms: { dailyOps: true, approveRewards: true, extendedEdit: true },
+            revoked: false,
+            joinedAt: Date.now()
+          };
+        }
+        if (!fam.invites || typeof fam.invites !== 'object') fam.invites = {};
+        if (!Array.isArray(fam.pendingDeletions)) fam.pendingDeletions = [];
+        if (!fam.localMemberId || !fam.members[fam.localMemberId]) {
+          fam.localMemberId = fam.members[selfId] ? selfId : Object.keys(fam.members)[0];
+        }
+        pruneExpiredDeletions(fam);
+      }
+
+      function ensureFamilyCatalogV6(fam) {
+        if (!fam) return;
+        const defRules = {
+          weekBonusTokens: 3,
+          monthRewardMode: 'tokens',
+          monthBonusTokens: 10,
+          monthSpecialReward: 'Большой семейный праздник',
+          monthThresholdPct: 80,
+          freezeCost: 3
+        };
+        fam.rules = { ...defRules, ...(fam.rules || {}) };
+        if (!fam.catalog || typeof fam.catalog !== 'object') {
+          fam.catalog = { tasks: [], rewards: [], consequences: [] };
+          const mapById = { tasks: {}, rewards: {}, consequences: {} };
+          (fam.childOrder || []).forEach(cid => {
+            const ch = fam.children && fam.children[cid];
+            if (!ch) return;
+            ['tasks', 'rewards', 'consequences'].forEach(key => {
+              const srcList = key === 'tasks' ? (ch.tasks || []) : (fam[key] || []);
+              srcList.forEach(item => {
+                if (!item || !item.id) return;
+                if (!mapById[key][item.id]) {
+                  const copy = cloneObj(item);
+                  copy.enabledFor = {};
+                  mapById[key][item.id] = copy;
+                  fam.catalog[key].push(copy);
+                }
+                mapById[key][item.id].enabledFor[cid] = !!item.selected;
+              });
+            });
+          });
+        }
+      }
+
+      function migrateStateToV6() {
+        try {
+          if (!state.v6 || typeof state.v6 !== 'object' || !state.v6.families || !Object.keys(state.v6.families).length) {
+            const famId = 'fam_default';
+            const childId = 'ch_default';
+            const famName = (state.familyName || '').trim() || 'Наша семья';
+            state.v6 = {
+              schemaVersion: 6,
+              deviceMode: 'parent',
+              activeFamilyId: famId,
+              activeChildId: childId,
+              familyOrder: [famId],
+              familyNotifEnabled: { [famId]: true },
+              families: {
+                [famId]: {
+                  id: famId,
+                  name: famName,
+                  ...extractFamilySnapshot(state),
+                  childOrder: [childId],
+                  children: {
+                    [childId]: { id: childId, ...extractChildSnapshot(state) }
+                  }
+                }
+              }
+            };
+          } else {
+            const v6 = state.v6;
+            v6.schemaVersion = 6;
+            v6.deviceMode = v6.deviceMode === 'child_tablet' ? 'child_tablet' : 'parent';
+            if (!v6.familyNotifEnabled || typeof v6.familyNotifEnabled !== 'object') v6.familyNotifEnabled = {};
+            if (!Array.isArray(v6.familyOrder)) v6.familyOrder = Object.keys(v6.families);
+            v6.familyOrder = v6.familyOrder.filter(fid => v6.families[fid]);
+            if (!v6.families[v6.activeFamilyId]) v6.activeFamilyId = v6.familyOrder[0];
+            const af = v6.families[v6.activeFamilyId];
+            if (!Array.isArray(af.childOrder)) af.childOrder = Object.keys(af.children || {});
+            af.childOrder = af.childOrder.filter(cid => af.children && af.children[cid]);
+            if (!af.children[v6.activeChildId]) v6.activeChildId = af.childOrder[0];
+            syncActiveToV6();
+          }
+          Object.values(state.v6.families).forEach(f => {
+            ensureFamilyAccessV6(f);
+            ensureFamilyCatalogV6(f);
+          });
+        } catch (e) {
+          console.warn('migrateStateToV6 fallback:', e);
+        }
+      }
+
+      function getActiveFamilyV6() {
+        if (!state.v6 || !state.v6.families) migrateStateToV6();
+        return state.v6.families[state.v6.activeFamilyId] || Object.values(state.v6.families)[0];
+      }
+
+      function getActiveChildV6() {
+        const fam = getActiveFamilyV6();
+        return (fam && fam.children && fam.children[state.v6.activeChildId]) || (fam && Object.values(fam.children || {})[0]) || null;
+      }
+
+      function syncActiveToV6() {
+        if (!state.v6 || !state.v6.families) return;
+        const fam = state.v6.families[state.v6.activeFamilyId];
+        if (!fam) return;
+        FAMILY_SCOPED_KEYS.forEach(k => { if (state[k] !== undefined) fam[k] = cloneObj(state[k]); });
+        const ch = fam.children && fam.children[state.v6.activeChildId];
+        if (ch) {
+          CHILD_SCOPED_KEYS.forEach(k => { if (state[k] !== undefined) ch[k] = cloneObj(state[k]); });
+        }
+      }
+
+      function applyActiveFromV6(familyId, childId) {
+        const v6 = state.v6;
+        const fam = v6 && v6.families && v6.families[familyId];
+        if (!fam) return false;
+        const targetChildId = (childId && fam.children[childId]) ? childId : fam.childOrder[0];
+        const ch = fam.children[targetChildId];
+        if (!ch) return false;
+
+        const prevCode = state.familyCode || '';
+        v6.activeFamilyId = familyId;
+        v6.activeChildId = targetChildId;
+
+        FAMILY_SCOPED_KEYS.forEach(k => {
+          if (fam[k] !== undefined) state[k] = cloneObj(fam[k]);
+        });
+        CHILD_SCOPED_KEYS.forEach(k => {
+          if (ch[k] !== undefined) state[k] = cloneObj(ch[k]);
+        });
+        state.selectedDate = todayStr();
+        if (v6.deviceMode === 'child_tablet') state.role = 'child';
+
+        saveState({ skipCloud: true });
+        applyTheme();
+        if ((state.familyCode || '') !== prevCode) {
+          try {
+            if (typeof AchivkiCloud !== 'undefined') AchivkiCloud.unsubscribe();
+            if (typeof startCloudLifecycle === 'function') startCloudLifecycle();
+          } catch (e) {}
+        }
+        render();
+        return true;
+      }
+
+      function getHeaderSwitcherLabel() {
+        const v6 = state.v6;
+        const fam = getActiveFamilyV6();
+        const childName = (state.profile && state.profile.childName || '').trim() || 'Герой';
+        const famName = (fam && fam.name || '').trim() || 'Семья';
+        const isMulti = v6 && (v6.familyOrder.length > 1 || (fam && fam.childOrder.length > 1));
+        return isMulti ? `${famName} · ${childName}` : childName;
+      }
+
+      function getCurrentMemberV6(fam) {
+        const f = fam || getActiveFamilyV6();
+        if (!f) return null;
+        ensureFamilyAccessV6(f);
+        return f.members[f.localMemberId] || f.members[getLocalClientIdSafe()] || null;
+      }
+
+      function isChildInScope(member, childId) {
+        if (!member || member.revoked) return false;
+        if (member.role === 'parent' || member.childScope === 'all') return true;
+        return Array.isArray(member.childScope) && member.childScope.includes(childId);
+      }
+
+      function canCurrentUser(action, childId) {
+        const fam = getActiveFamilyV6();
+        const m = getCurrentMemberV6(fam);
+        if (!m || m.revoked) return false;
+        if (m.role === 'parent') return true;
+        if (action === 'manageFamily' || action === 'delete') return false;
+        const targetChild = childId || (state.v6 && state.v6.activeChildId);
+        if (targetChild && !isChildInScope(m, targetChild)) return false;
+        const p = m.perms || defaultObserverPerms();
+        if (action === 'dailyOps') return !!p.dailyOps;
+        if (action === 'approveRewards') return !!p.approveRewards;
+        if (action === 'extendedEdit') return !!p.extendedEdit;
+        return false;
+      }
+
+      function generateInviteCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let s = '';
+        for (let i = 0; i < 6; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
+        return 'INV-' + s;
+      }
+
+      function cleanupChildFromCatalogAndScopes(fam, childId) {
+        if (!fam || !childId) return;
+        if (fam.catalog && typeof fam.catalog === 'object') {
+          ['tasks', 'rewards', 'consequences'].forEach(catKey => {
+            const list = fam.catalog[catKey];
+            if (!Array.isArray(list)) return;
+            list.forEach(item => {
+              if (item && item.enabledFor && typeof item.enabledFor === 'object') {
+                delete item.enabledFor[childId];
+              }
+            });
+          });
+        }
+        Object.values(fam.members || {}).forEach(m => {
+          if (Array.isArray(m.childScope)) m.childScope = m.childScope.filter(id => id !== childId);
+        });
+        Object.values(fam.invites || {}).forEach(inv => {
+          if (Array.isArray(inv.childScope)) inv.childScope = inv.childScope.filter(id => id !== childId);
+        });
+      }
+
+      function syncCatalogItemToChildren(fam, category, item) {
+        if (!fam || !item || !item.id) return;
+        (fam.childOrder || []).forEach(cid => {
+          const ch = fam.children[cid];
+          if (!ch) return;
+          const enabled = !!(item.enabledFor && item.enabledFor[cid]);
+          if (category === 'tasks') {
+            if (!Array.isArray(ch.tasks)) ch.tasks = [];
+            const existing = ch.tasks.find(x => x.id === item.id);
+            if (existing) {
+              existing.title = item.title;
+              existing.icon = item.icon;
+              existing.selected = enabled;
+            } else if (enabled) {
+              const copy = cloneObj(item);
+              delete copy.enabledFor;
+              copy.selected = true;
+              ch.tasks.push(copy);
+            }
+          }
+        });
+        const activeCh = getActiveChildV6();
+        const activeCid = state.v6 && state.v6.activeChildId;
+        if (category === 'tasks' && activeCh) state.tasks = cloneObj(activeCh.tasks || []);
+        if (category === 'rewards' && activeCid) {
+          state.rewards = (fam.catalog.rewards || []).map(r => {
+            const c = cloneObj(r); delete c.enabledFor; c.selected = !!(r.enabledFor && r.enabledFor[activeCid]); return c;
+          });
+        }
+        if (category === 'consequences' && activeCid) {
+          state.consequences = (fam.catalog.consequences || []).map(x => {
+            const c = cloneObj(x); delete c.enabledFor; c.selected = !!(x.enabledFor && x.enabledFor[activeCid]); return c;
+          });
+        }
+      }
+
+      function getCurrentAuthorMeta() {
+        const fam = getActiveFamilyV6();
+        const m = getCurrentMemberV6(fam);
+        if (m) {
+          return {
+            authorId: m.id,
+            authorName: (m.name || '').trim() || (m.role === 'observer' ? 'Наблюдатель' : 'Родитель'),
+            authorRole: m.role
+          };
+        }
+        return { authorId: getLocalClientIdSafe(), authorName: 'Родитель', authorRole: 'parent' };
+      }
+
+      function isFamilyNotifEnabled(familyId) {
+        migrateStateToV6();
+        const fid = familyId || state.v6.activeFamilyId;
+        if (!state.v6.familyNotifEnabled || typeof state.v6.familyNotifEnabled !== 'object') {
+          state.v6.familyNotifEnabled = {};
+        }
+        return state.v6.familyNotifEnabled[fid] !== false;
+      }
+
+      function setFamilyNotifEnabled(familyId, enabled) {
+        migrateStateToV6();
+        const fid = familyId || state.v6.activeFamilyId;
+        if (!state.v6.familyNotifEnabled || typeof state.v6.familyNotifEnabled !== 'object') {
+          state.v6.familyNotifEnabled = {};
+        }
+        state.v6.familyNotifEnabled[fid] = !!enabled;
+        saveState({ skipCloud: true }); render();
+        return state.v6.familyNotifEnabled[fid];
+      }
+
+      function startJoinOnboardingV6(role, familyId) {
+        state.drafts.joinOnboarding = {
+          active: true,
+          role: role === 'observer' ? 'observer' : 'parent',
+          step: 0,
+          familyId: familyId || (state.v6 && state.v6.activeFamilyId)
+        };
+        saveState({ skipCloud: true });
+        render();
+      }
+
+      migrateStateToV6();
+
       function saveState(opts) {
         const skipCloud = !!(opts && opts.skipCloud);
+        try { syncActiveToV6(); } catch (e) {}
         if (!skipCloud && typeof stampLocalChanges === 'function') {
           try { stampLocalChanges(); } catch (e) {}
         }
@@ -1099,8 +1486,18 @@
         },
 
         reviewProposal(proposalId, decision, { reply = '', icon = null, title = null, cost = null } = {}) {
+          if (!canCurrentUser('extendedEdit')) { showToast('Нет прав на изменение предложений'); return false; }
           const prop = (state.proposals || []).find(p => p.id === proposalId);
-          if (!prop || prop.status !== 'pending') return false;
+          if (!prop) return false;
+          if (prop.status !== 'pending') {
+            showToast(`Уже обработано${prop.processedByName ? ' (' + prop.processedByName + ')' : ''}`);
+            return { alreadyHandled: true };
+          }
+          const _author = getCurrentAuthorMeta();
+          prop.processedBy = _author.authorId;
+          prop.processedByName = _author.authorName;
+          prop.processedByRole = _author.authorRole;
+          prop.processedAt = Date.now();
           if (decision === 'approved') {
             const fIcon = (icon !== null && String(icon).trim()) ? String(icon).trim() : prop.icon;
             const fTitle = (title !== null && String(title).trim()) ? String(title).trim() : prop.title;
@@ -1147,17 +1544,27 @@
           state.rewardRequests.unshift(req); saveState({ fast: true }); playGentleChime(); render(); if (window.App && App.sendTelegramNotif) App.sendTelegramNotif(`🧊 Ребёнок запросил заморозку серии (${req.cost} 🪙) в «Ачивках»`); showToast('🧊 Запрос на заморозку отправлен!'); return req;
         },
         reviewRewardRequest(requestId, decision, reply = '') {
+          if (!canCurrentUser('approveRewards')) { showToast('Нет прав на одобрение наград'); return false; }
           const req = (state.rewardRequests||[]).find(x => x.id === requestId);
-          if (!req || req.status !== 'pending') return false;
+          if (!req) return false;
+          if (req.status !== 'pending') {
+            showToast(`Уже обработано${req.processedByName ? ' (' + req.processedByName + ')' : ''}`);
+            return { alreadyHandled: true };
+          }
+          const _author = getCurrentAuthorMeta();
+          req.processedBy = _author.authorId;
+          req.processedByName = _author.authorName;
+          req.processedByRole = _author.authorRole;
+          req.processedAt = Date.now();
           if (decision === 'approved') {
             if (state.tokens < req.cost) { showToast('Недостаточно жетонов'); return false; }
             state.tokens -= req.cost; req.status = 'approved';
             req.parentReply = (reply||'').trim() || (req.isFreeze ? 'Заморозка добавлена!' : 'Поздравляю с наградой!');
             if (req.isFreeze) {
               state.freezesOwned += 1;
-              state.history.unshift({ id: 'h_f_' + Date.now(), date: todayStr(), type: 'freeze', title: '🧊 Заморозка серии', delta: -req.cost, note: 'Одобрено родителем' });
+              state.history.unshift({ id: 'h_f_' + Date.now(), date: todayStr(), type: 'freeze', title: '🧊 Заморозка серии', delta: -req.cost, note: 'Одобрено', authorId: _author.authorId, authorName: _author.authorName, authorRole: _author.authorRole, processedAt: req.processedAt });
             } else {
-              state.history.unshift({ id: 'h_r_' + Date.now(), date: todayStr(), type: 'redeem', title: `🎁 ${req.title}`, delta: -req.cost, note: 'Одобрено родителем' });
+              state.history.unshift({ id: 'h_r_' + Date.now(), date: todayStr(), type: 'redeem', title: `🎁 ${req.title}`, delta: -req.cost, note: 'Одобрено', authorId: _author.authorId, authorName: _author.authorName, authorRole: _author.authorRole, processedAt: req.processedAt });
             }
             saveState({ fast: true }); playGentleChime(); launchConfetti(); render(); showToast(req.isFreeze ? '🧊 Заморозка выдана!' : '🎉 Награда выдана!'); return true;
           }
@@ -1198,8 +1605,14 @@
           saveState(); render(); return day.tasks[taskId];
         },
         evaluateDay({ dateStr, consequenceId = null, note = '', useFreeze = false } = {}) {
+          if (state.role !== 'child' && !canCurrentUser('dailyOps')) { showToast('Нет прав на подведение итогов дня'); return false; }
           const dStr = dateStr || state.selectedDate || todayStr(), day = this.getDayState(dStr);
-          if (day.closed) return { alreadyClosed: true };
+          if (day.closed) {
+            showToast(`Уже обработано${day.closedByName ? ' (' + day.closedByName + ')' : ''}`);
+            return { alreadyClosed: true, alreadyHandled: true };
+          }
+          const _author = getCurrentAuthorMeta();
+          const _processedAt = Date.now();
           const info = previewDayOutcome(dStr);
           let cTitle = '';
           if (info.consequenceTriggered && consequenceId) {
@@ -1209,7 +1622,7 @@
           let weekBonusAwarded = 0;
           let weekBonusHistId = null;
           const dayHistId = 'h_d_' + Date.now();
-          Object.assign(day, { closed: true, skipped: false, vacation: false, childSubmitted: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, prevStreak, dayHistId, weekBonusAwarded: 0, weekBonusHistId: null, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
+          Object.assign(day, { closed: true, skipped: false, vacation: false, childSubmitted: false, tokensEarned: info.earned, pct: info.pct, consequenceTriggered: info.consequenceTriggered, consequenceId: consequenceId||null, consequenceTitle: cTitle, note: (note||'').trim(), doneCount: info.done, activeCount: info.activeCount, prevStreak, dayHistId, weekBonusAwarded: 0, weekBonusHistId: null, closedBy: _author.authorId, closedByName: _author.authorName, closedByRole: _author.authorRole, processedAt: _processedAt, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
           if (day.skillDone && !state.skillContract.skipped) {
             const nextCompleted = (Number(state.skillContract.completedDays) || 0) + 1;
             const countedSkill = countClosedSkillDays(state.days, state.skillContract);
@@ -1233,14 +1646,22 @@
           state.history.unshift({
             id: dayHistId, date: dStr, type: info.consequenceTriggered ? 'consequence' : 'day_summary',
             title: `Итог дня: ${info.done} из ${info.activeCount} (${info.pct}%)`, delta: info.earned,
-            note: info.consequenceTriggered ? (cTitle ? `Последствие: ${cTitle}` : 'Последствие из согласованного списка') : (day.note || (info.earned > 0 ? 'Отличная работа!' : 'Завтра получится лучше!'))
+            note: info.consequenceTriggered ? (cTitle ? `Последствие: ${cTitle}` : 'Последствие из согласованного списка') : (day.note || (info.earned > 0 ? 'Отличная работа!' : 'Завтра получится лучше!')),
+            authorId: _author.authorId, authorName: _author.authorName, authorRole: _author.authorRole, processedAt: _processedAt
           });
           saveState({ fast: true }); playGentleChime(); render(); return { earned: info.earned, pct: info.pct };
         },
         skipDay({ dateStr, reason = 'Особый день' } = {}) {
+          if (state.role !== 'child' && !canCurrentUser('dailyOps')) { showToast('Нет прав на паузу дня'); return false; }
           const dStr = dateStr || state.selectedDate || todayStr(), day = this.getDayState(dStr);
-          Object.assign(day, { closed: true, skipped: true, vacation: false, childSubmitted: false, tokensEarned: 0, consequenceTriggered: false, skipReason: (reason||'Особый день').trim(), taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
-          state.history.unshift({ id: 'h_s_' + Date.now(), date: dStr, type: 'skipped', title: '⏸️ Оценка дня пропущена', delta: 0, note: `${day.skipReason} (серия сохранена)` });
+          if (day.closed) {
+            showToast(`Уже обработано${day.closedByName ? ' (' + day.closedByName + ')' : ''}`);
+            return { alreadyHandled: true };
+          }
+          const _author = getCurrentAuthorMeta();
+          const _processedAt = Date.now();
+          Object.assign(day, { closed: true, skipped: true, vacation: false, childSubmitted: false, tokensEarned: 0, consequenceTriggered: false, skipReason: (reason||'Особый день').trim(), closedBy: _author.authorId, closedByName: _author.authorName, closedByRole: _author.authorRole, processedAt: _processedAt, taskSnapshot: getSelectedTasks().map(t => ({ id: t.id, title: t.title, icon: t.icon, status: day.tasks[t.id] || 'todo' })) });
+          state.history.unshift({ id: 'h_s_' + Date.now(), date: dStr, type: 'skipped', title: '⏸️ Оценка дня пропущена', delta: 0, note: `${day.skipReason} (серия сохранена)`, authorId: _author.authorId, authorName: _author.authorName, authorRole: _author.authorRole, processedAt: _processedAt });
           saveState({ fast: true }); render(); showToast('⏸️ Пауза дня сохранена'); return true;
         },
         setVacationMode({ active, note = '' } = {}) {
@@ -1258,9 +1679,10 @@
           return { dateStr: dStr, record: rec, tasks, extraEvents };
         },
         logOutOfContract({ type, title, delta = 0, note = '' }) {
+          const _author = getCurrentAuthorMeta();
           const d = type === 'bonus' ? Math.max(1, Number(delta) || 1) : 0;
           if (type === 'bonus') state.tokens += d;
-          state.history.unshift({ id: 'h_e_' + Date.now(), date: todayStr(), type: type === 'bonus' ? 'bonus' : 'consequence', isExtra: true, title: title || (type === 'bonus' ? 'Супер-бонус' : 'Внеплановое последствие'), delta: d, note });
+          state.history.unshift({ id: 'h_e_' + Date.now(), date: todayStr(), type: type === 'bonus' ? 'bonus' : 'consequence', isExtra: true, title: title || (type === 'bonus' ? 'Супер-бонус' : 'Внеплановое последствие'), delta: d, note, authorId: _author.authorId, authorName: _author.authorName, authorRole: _author.authorRole, processedAt: Date.now() });
           saveState({ fast: true }); if (type === 'bonus') playGentleChime(); render(); return true;
         },
         deleteOutOfContractEvent(histId) {
@@ -1334,11 +1756,370 @@
           if (patch && patch.theme) state.theme = { ...state.theme, ...patch.theme };
           saveState(); applyTheme(); render(); return state;
         },
+
+        isChildTabletMode: () => !!(state.v6 && state.v6.deviceMode === 'child_tablet'),
+        setDeviceMode(mode) {
+          migrateStateToV6();
+          state.v6.deviceMode = mode === 'child_tablet' ? 'child_tablet' : 'parent';
+          if (state.v6.deviceMode === 'child_tablet') state.role = 'child';
+          saveState({ skipCloud: true }); render();
+          return state.v6.deviceMode;
+        },
+        switchProfile(familyId, childId) {
+          migrateStateToV6();
+          if (this.isChildTabletMode() && familyId !== state.v6.activeFamilyId) {
+            showToast('На детском планшете доступны только дети текущей семьи');
+            return false;
+          }
+          syncActiveToV6();
+          const ok = applyActiveFromV6(familyId, childId);
+          if (ok) {
+            const ch = getActiveChildV6();
+            showToast(`👤 Активный профиль: ${(ch && ch.profile && ch.profile.childName) || 'Ребёнок'}`);
+          }
+          return ok;
+        },
+        createNewFamily({ familyName, childName, birthDate = '' } = {}) {
+          migrateStateToV6();
+          if (this.isChildTabletMode()) return null;
+          syncActiveToV6();
+          const famId = 'fam_' + Date.now();
+          const childId = 'ch_' + (Date.now() + 1);
+          const base = createInitialState();
+          const famRec = {
+            id: famId,
+            name: (familyName || '').trim() || `Семья ${state.v6.familyOrder.length + 1}`,
+            ...extractFamilySnapshot(base),
+            childOrder: [childId],
+            children: { [childId]: createEmptyChildRecord(childId, childName, birthDate) }
+          };
+          ensureFamilyAccessV6(famRec);
+          ensureFamilyCatalogV6(famRec);
+          state.v6.families[famId] = famRec;
+          state.v6.familyOrder.push(famId);
+          state.v6.familyNotifEnabled[famId] = true;
+          applyActiveFromV6(famId, childId);
+          state.onboardingDone = true;
+          saveState({ skipCloud: true }); render();
+          showToast(`🏠 Создана семья «${famRec.name}»`);
+          return famRec;
+        },
+        addChildToCurrentFamily({ childName, birthDate = '' } = {}) {
+          migrateStateToV6();
+          if (!canCurrentUser('manageFamily')) { showToast('Доступно только родителям'); return null; }
+          syncActiveToV6();
+          const fam = getActiveFamilyV6();
+          ensureFamilyCatalogV6(fam);
+          const cid = 'ch_' + Date.now();
+          const ch = createEmptyChildRecord(cid, childName, birthDate);
+          fam.children[cid] = ch;
+          fam.childOrder.push(cid);
+          saveState({ fast: true }); render();
+          showToast(`🧒 Добавлен профиль: ${ch.profile.childName}`);
+          return ch;
+        },
+        leaveCurrentFamily() {
+          migrateStateToV6();
+          if (this.isChildTabletMode()) return false;
+          const v6 = state.v6;
+          const fid = v6.activeFamilyId;
+          const famName = (v6.families[fid] && v6.families[fid].name) || 'Семья';
+          if (v6.familyOrder.length <= 1) {
+            this.resetAll();
+            showToast(`Вы вышли из семьи «${famName}»`);
+            return true;
+          }
+          delete v6.families[fid];
+          v6.familyOrder = v6.familyOrder.filter(x => x !== fid);
+          const nextFid = v6.familyOrder[0];
+          const nextCid = v6.families[nextFid].childOrder[0];
+          applyActiveFromV6(nextFid, nextCid);
+          showToast(`Вы вышли из семьи «${famName}»`);
+          return true;
+        },
+        logoutProfile() {
+          migrateStateToV6();
+          if (this.isChildTabletMode()) return false;
+          this.resetAll();
+          showToast('Вы вышли из профиля на этом устройстве');
+          return true;
+        },
+        createInvite({ role = 'observer', childScope = 'all', perms = null } = {}) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('manageFamily')) { showToast('Только родители могут создавать приглашения'); return null; }
+          ensureFamilyAccessV6(fam);
+          const code = generateInviteCode();
+          const now = Date.now();
+          const cleanRole = role === 'parent' ? 'parent' : 'observer';
+          const cleanPerms = cleanRole === 'parent'
+            ? { dailyOps: true, approveRewards: true, extendedEdit: true }
+            : { ...defaultObserverPerms(), ...(perms || {}) };
+          const inv = {
+            code,
+            role: cleanRole,
+            childScope: childScope === 'all' ? 'all' : (Array.isArray(childScope) ? childScope.slice() : 'all'),
+            perms: cleanPerms,
+            createdBy: fam.localMemberId,
+            createdAt: now,
+            expiresAt: now + INVITE_TTL_MS,
+            used: false,
+            usedBy: null,
+            usedAt: null
+          };
+          fam.invites[code] = inv;
+          saveState({ fast: true }); render();
+          return inv;
+        },
+        redeemInviteCode(rawCode, { memberName = '', memberId = null, startOnboarding = false } = {}) {
+          const code = String(rawCode || '').trim().toUpperCase();
+          if (!/^INV-[A-Z0-9]{6}$/.test(code)) return { ok: false, error: 'Неверный формат кода (нужен INV-XXXXXX)' };
+          const fam = getActiveFamilyV6();
+          ensureFamilyAccessV6(fam);
+          const inv = fam.invites[code];
+          if (!inv) return { ok: false, error: 'Код приглашения не найден' };
+          if (inv.used) return { ok: false, error: 'Этот код уже использован' };
+          if (Date.now() >= Number(inv.expiresAt || 0)) return { ok: false, error: 'Срок действия кода (24 ч) истёк' };
+          const uid = memberId || ('mem_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+          inv.used = true;
+          inv.usedBy = uid;
+          inv.usedAt = Date.now();
+          fam.members[uid] = {
+            id: uid,
+            name: (memberName || '').trim() || (inv.role === 'parent' ? 'Второй родитель' : 'Наблюдатель'),
+            role: inv.role,
+            childScope: inv.childScope,
+            perms: cloneObj(inv.perms),
+            revoked: false,
+            joinedAt: Date.now()
+          };
+          if (startOnboarding) {
+            fam.localMemberId = uid;
+            startJoinOnboardingV6(inv.role, fam.id);
+          } else {
+            saveState({ fast: true }); render();
+          }
+          return { ok: true, member: fam.members[uid], invite: inv };
+        },
+        updateObserverAccess(memberId, { perms, childScope } = {}) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('manageFamily')) { showToast('Доступно только родителям'); return false; }
+          ensureFamilyAccessV6(fam);
+          const m = fam.members[memberId];
+          if (!m || m.role !== 'observer') return false;
+          if (perms && typeof perms === 'object') m.perms = { ...defaultObserverPerms(), ...m.perms, ...perms };
+          if (childScope !== undefined) m.childScope = childScope === 'all' ? 'all' : (Array.isArray(childScope) ? childScope.slice() : 'all');
+          saveState({ fast: true }); render();
+          showToast('Права наблюдателя обновлены ✓');
+          return true;
+        },
+        revokeMemberAccess(memberId) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('manageFamily')) { showToast('Доступно только родителям'); return false; }
+          ensureFamilyAccessV6(fam);
+          const m = fam.members[memberId];
+          if (!m || memberId === fam.localMemberId) return false;
+          m.revoked = true;
+          m.revokedAt = Date.now();
+          saveState({ fast: true }); render();
+          showToast(`Доступ для «${m.name}» отозван`);
+          return true;
+        },
+        requestDeletion(kind, targetId) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('delete')) { showToast('Удаление доступно только родителям'); return null; }
+          ensureFamilyAccessV6(fam);
+          const activeParents = Object.values(fam.members).filter(m => m.role === 'parent' && !m.revoked);
+          const targetName = kind === 'family'
+            ? (fam.name || 'Семья')
+            : ((fam.children[targetId] && fam.children[targetId].profile && fam.children[targetId].profile.childName) || 'Ребёнок');
+          const req = {
+            id: 'del_' + Date.now(),
+            kind: kind === 'family' ? 'family' : 'child',
+            targetId: kind === 'family' ? fam.id : targetId,
+            targetName,
+            requestedBy: fam.localMemberId,
+            requestedAt: Date.now(),
+            expiresAt: Date.now() + DELETE_TTL_MS,
+            approvals: [fam.localMemberId],
+            status: 'pending'
+          };
+          fam.pendingDeletions.unshift(req);
+          if (activeParents.length <= 1) {
+            this._executeDeletion(fam, req);
+          } else {
+            saveState({ fast: true }); render();
+            showToast('Запрос на удаление создан. Ждём подтверждения второго родителя (48 ч)');
+          }
+          return req;
+        },
+        confirmDeletion(reqId) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('delete')) return false;
+          ensureFamilyAccessV6(fam);
+          const req = fam.pendingDeletions.find(r => r.id === reqId);
+          if (!req || req.status !== 'pending') return false;
+          if (Date.now() >= Number(req.expiresAt || 0)) {
+            req.status = 'expired'; saveState(); render();
+            showToast('Запрос истёк (прошло 48 ч)'); return false;
+          }
+          if (!req.approvals.includes(fam.localMemberId)) req.approvals.push(fam.localMemberId);
+          const activeParents = Object.values(fam.members).filter(m => m.role === 'parent' && !m.revoked);
+          if (req.approvals.length >= Math.min(2, activeParents.length)) {
+            this._executeDeletion(fam, req);
+            return true;
+          }
+          saveState({ fast: true }); render();
+          return false;
+        },
+        cancelDeletion(reqId) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('delete')) return false;
+          ensureFamilyAccessV6(fam);
+          const req = fam.pendingDeletions.find(r => r.id === reqId);
+          if (!req || req.status !== 'pending') return false;
+          req.status = 'cancelled';
+          saveState({ fast: true }); render();
+          showToast('Запрос на удаление отменён');
+          return true;
+        },
+        _executeDeletion(fam, req) {
+          req.status = 'completed';
+          if (req.kind === 'child') {
+            const cid = req.targetId;
+            cleanupChildFromCatalogAndScopes(fam, cid);
+            delete fam.children[cid];
+            fam.childOrder = fam.childOrder.filter(x => x !== cid);
+            if (fam.childOrder.length === 0) {
+              const freshId = 'ch_' + Date.now();
+              fam.children[freshId] = createEmptyChildRecord(freshId, 'Ребёнок');
+              fam.childOrder = [freshId];
+            }
+            if (state.v6.activeChildId === cid) applyActiveFromV6(fam.id, fam.childOrder[0]);
+            else { saveState({ fast: true }); render(); }
+            showToast(`Профиль «${req.targetName}» удалён`);
+          } else {
+            this.leaveCurrentFamily();
+            showToast(`Семья «${req.targetName}» удалена`);
+          }
+        },
+        toggleCatalogForChild(category, itemId, childId) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('extendedEdit')) { showToast('Нет прав на редактирование каталога'); return false; }
+          ensureFamilyCatalogV6(fam);
+          const item = (fam.catalog[category] || []).find(x => x.id === itemId);
+          if (!item) return false;
+          if (!item.enabledFor) item.enabledFor = {};
+          item.enabledFor[childId] = !item.enabledFor[childId];
+          syncCatalogItemToChildren(fam, category, item);
+          saveState({ fast: true }); render();
+          return item.enabledFor[childId];
+        },
+        enableAllCatalogForChildren(category) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('extendedEdit')) { showToast('Нет прав на редактирование каталога'); return false; }
+          ensureFamilyCatalogV6(fam);
+          (fam.catalog[category] || []).forEach(item => {
+            if (!item.enabledFor) item.enabledFor = {};
+            fam.childOrder.forEach(cid => { item.enabledFor[cid] = true; });
+            syncCatalogItemToChildren(fam, category, item);
+          });
+          saveState({ fast: true }); render();
+          showToast('Включено для всех детей семьи ✓');
+          return true;
+        },
+        applyProposalWithScope(proposalId, scope, opts = {}) {
+          const fam = getActiveFamilyV6();
+          ensureFamilyCatalogV6(fam);
+          const prop = (state.proposals || []).find(p => p.id === proposalId);
+          if (!prop || prop.status !== 'pending') return false;
+          const ok = this.reviewProposal(proposalId, 'approved', opts);
+          if (!ok || ok.alreadyHandled) return ok;
+          if (prop.action === 'add') {
+            const catKey = prop.category === 'task' ? 'tasks' : prop.category === 'reward' ? 'rewards' : 'consequences';
+            const srcArr = state[catKey] || [];
+            const created = srcArr[srcArr.length - 1];
+            if (created && created.id) {
+              const catItem = cloneObj(created);
+              catItem.enabledFor = {};
+              if (scope === 'family') fam.childOrder.forEach(cid => { catItem.enabledFor[cid] = true; });
+              else catItem.enabledFor[state.v6.activeChildId] = true;
+              fam.catalog[catKey].push(catItem);
+              syncCatalogItemToChildren(fam, catKey, catItem);
+              saveState({ fast: true }); render();
+            }
+          }
+          return true;
+        },
+        validateStateV6() {
+          const errors = [];
+          const warnings = [];
+          const v6 = state && state.v6;
+          if (!v6 || typeof v6 !== 'object') {
+            errors.push('Отсутствует контейнер state.v6');
+            return { ok: false, version: APP_BUILD, errors, warnings, stats: null };
+          }
+          if (v6.schemaVersion !== 6) errors.push(`Ожидалась schemaVersion=6, получено: ${v6.schemaVersion}`);
+          if (!['parent', 'child_tablet'].includes(v6.deviceMode)) errors.push(`Некорректный deviceMode: ${v6.deviceMode}`);
+          const fams = v6.families || {};
+          const famIds = Object.keys(fams);
+          if (!famIds.length) errors.push('Список семей пуст');
+          if (!fams[v6.activeFamilyId]) errors.push(`activeFamilyId не найден: ${v6.activeFamilyId}`);
+          let totalChildren = 0, totalMembers = 0, totalInvites = 0, pendingDeletes = 0;
+          famIds.forEach(fid => {
+            const f = fams[fid];
+            const cIds = Object.keys(f.children || {});
+            totalChildren += cIds.length;
+            if (!cIds.length) errors.push(`В семье ${fid} нет детей`);
+            if (fid === v6.activeFamilyId && (!f.children || !f.children[v6.activeChildId])) {
+              errors.push(`activeChildId не найден в активной семье: ${v6.activeChildId}`);
+            }
+            if (!f.rules || typeof f.rules.weekBonusTokens !== 'number' || typeof f.rules.freezeCost !== 'number') {
+              warnings.push(`В семье ${fid} неполные правила экономики`);
+            }
+            const members = Object.values(f.members || {});
+            totalMembers += members.length;
+            if (!members.some(m => m.role === 'parent' && !m.revoked)) {
+              errors.push(`В семье ${fid} нет ни одного активного родителя`);
+            }
+            members.forEach(m => {
+              if (Array.isArray(m.childScope)) {
+                m.childScope.forEach(cid => {
+                  if (!f.children[cid]) warnings.push(`У участника ${m.id} в childScope остался удалённый ребёнок ${cid}`);
+                });
+              }
+            });
+            Object.values(f.invites || {}).forEach(inv => {
+              totalInvites++;
+              if (!/^INV-[A-Z0-9]{6}$/.test(inv.code || '')) errors.push(`Некорректный код инвайта: ${inv.code}`);
+              if (Number(inv.expiresAt) - Number(inv.createdAt) !== INVITE_TTL_MS) {
+                warnings.push(`У инвайта ${inv.code} нестандартный TTL`);
+              }
+            });
+            if (f.catalog) {
+              ['tasks', 'rewards', 'consequences'].forEach(catKey => {
+                (f.catalog[catKey] || []).forEach(it => {
+                  Object.keys(it.enabledFor || {}).forEach(cid => {
+                    if (!f.children[cid]) errors.push(`В каталоге ${catKey}/${it.id} остался ключ удалённого ребёнка ${cid}`);
+                  });
+                });
+              });
+            }
+            (f.pendingDeletions || []).forEach(r => { if (r.status === 'pending') pendingDeletes++; });
+          });
+          return {
+            ok: errors.length === 0,
+            version: APP_BUILD,
+            errors,
+            warnings,
+            stats: { families: famIds.length, children: totalChildren, members: totalMembers, invites: totalInvites, pendingDeletes }
+          };
+        },
         resetAll() {
           stopCamera();
           if (typeof resetCloudSession === 'function') resetCloudSession();
           safeStorage.remove(STORAGE_KEY);
           state = createInitialState();
+          migrateStateToV6();
           if (typeof resetLocalObserved === 'function') resetLocalObserved();
           applyTheme(); render(); return true;
         }
@@ -1348,7 +2129,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '5.4.16';
+      const APP_BUILD = '6.0.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2009,6 +2790,12 @@
             const itResolved = it.status === 'approved' || it.status === 'declined';
             if (itResolved && !curResolved) { map[id] = it; return; }
             if (curResolved && !itResolved) return;
+            if (curResolved && itResolved) {
+              const curAt = Number(cur.processedAt) || Number(cur.updatedAtMs) || 0;
+              const itAt = Number(it.processedAt) || Number(it.updatedAtMs) || 0;
+              if (itAt > 0 && (curAt === 0 || itAt < curAt)) map[id] = it;
+              return;
+            }
             const curTs = Number(cur.updatedAtMs) || Number(cur.createdAtMs) || parseIdTimestamp(id);
             const itTs = Number(it.updatedAtMs) || Number(it.createdAtMs) || parseIdTimestamp(id);
             if (itTs > curTs) map[id] = it;
@@ -2088,10 +2875,15 @@
         else { out.skillDone = ls || rs; out._skillTs = Math.max(lst, rst); }
 
         // Блок закрытия дня (итоги / пауза / отпуск)
-        const closeFields = ['closed', 'skipped', 'vacation', 'frozen', 'childSubmitted', 'childSubmittedAt', 'tokensEarned', 'pct', 'consequenceTriggered', 'consequenceId', 'consequenceTitle', 'note', 'doneCount', 'activeCount', 'skipReason', 'vacationNote', 'taskSnapshot'];
+        const closeFields = ['closed', 'skipped', 'vacation', 'frozen', 'childSubmitted', 'childSubmittedAt', 'tokensEarned', 'pct', 'consequenceTriggered', 'consequenceId', 'consequenceTitle', 'note', 'doneCount', 'activeCount', 'skipReason', 'vacationNote', 'taskSnapshot', 'closedBy', 'closedByName', 'closedByRole', 'processedAt'];
         const lct = Number(L._closedTs) || 0, rct = Number(R._closedTs) || 0;
         let pickClosedFrom = 'R';
-        if (lct !== rct) pickClosedFrom = lct > rct ? 'L' : 'R';
+        if (!!L.closed && !!R.closed) {
+          const lAt = Number(L.processedAt) || lct;
+          const rAt = Number(R.processedAt) || rct;
+          if (lAt > 0 && rAt > 0 && lAt !== rAt) pickClosedFrom = lAt < rAt ? 'L' : 'R';
+          else if (lct !== rct) pickClosedFrom = lct > rct ? 'L' : 'R';
+        } else if (lct !== rct) pickClosedFrom = lct > rct ? 'L' : 'R';
         else if (!!L.closed && !R.closed) pickClosedFrom = 'L';
         else if (!!R.closed && !L.closed) pickClosedFrom = 'R';
         else if (B && !!L.closed !== !!B.closed && !!R.closed === !!B.closed) pickClosedFrom = 'L';
@@ -3508,7 +4300,13 @@
         const content = tab === 'today' ? renderTodayTab() : tab === 'shop' ? renderShopTab() : tab === 'calendar' ? renderCalendarTab() : tab === 'together' ? renderTogetherTab() : renderMoreTab();
         return `
           <header class="app-header">
-            <div><div class="fw-extra" style="font-size:17px;line-height:1.2;">Привет, ${escapeHtml(state.profile.childName||'Герой')}!</div><div class="row" style="gap:6px;margin-top:2px;"><span class="txt-muted fw-bold" style="font-size:12.5px;">${formatHumanDate(todayStr())}</span>${state.familyCode?`<button type="button" id="header-sync-pill" onclick="App.manualSyncNow()" class="sync-pill ${getShortSyncInfo().cls}" title="Нажмите, чтобы обновить">${escapeHtml(getShortSyncInfo().label)}</button>`:''}</div></div>
+            <div style="min-width:0;">
+              <button type="button" onclick="App.openProfileSwitcherModal()" class="profile-switcher-btn" title="Переключить профиль или семью">
+                <span class="profile-switcher-label">${escapeHtml(getHeaderSwitcherLabel())}</span>
+                <span class="profile-switcher-caret">▾</span>
+              </button>
+              <div class="row" style="gap:6px;margin-top:3px;padding-left:2px;"><span class="txt-muted fw-bold" style="font-size:12px;">${formatHumanDate(todayStr())}</span>${state.familyCode?`<button type="button" id="header-sync-pill" onclick="App.manualSyncNow()" class="sync-pill ${getShortSyncInfo().cls}" title="Нажмите, чтобы обновить">${escapeHtml(getShortSyncInfo().label)}</button>`:''}</div>
+            </div>
             <div class="row" style="gap:5px;"><span class="badge-pill">🪙 ${state.tokens}</span><span class="badge-pill">🔥 ${state.streak}</span><span class="badge-pill">🧊 ${state.freezesOwned}</span><button type="button" onclick="App.cycleTheme()" class="icon-btn" style="width:36px;height:36px;font-size:16px;" title="Тема">${themeIcon}</button></div>
           </header>
           <div class="role-bar">
@@ -3528,10 +4326,14 @@
       }
 
       function renderParentInboxCard(opts = {}) {
-        const onlyRewards = !!opts.onlyRewards;
+        const _fam = getActiveFamilyV6();
+        const _mem = getCurrentMemberV6(_fam);
+        const _isObs = !!(_mem && _mem.role === 'observer');
+        if (_isObs && !canCurrentUser('approveRewards')) return '';
+        const onlyRewards = !!opts.onlyRewards || _isObs;
         const pDayRevs = onlyRewards ? [] : Object.keys(state.days || {}).filter(k => { const d = state.days[k]; return d && d.childSubmitted && !d.closed && !d.skipped && !d.vacation; }).sort().reverse();
         const pReqs = (state.rewardRequests||[]).filter(r => r.status === 'pending');
-        const pProps = (state.proposals||[]).filter(p => p.status === 'pending' && (!onlyRewards || p.category === 'reward'));
+        const pProps = onlyRewards ? [] : (state.proposals||[]).filter(p => p.status === 'pending');
         const total = pDayRevs.length + pReqs.length + pProps.length;
         if (total === 0) return '';
         const childName = state.profile.childName || 'Ребёнок';
@@ -3561,7 +4363,7 @@
               <div class="row-between"><span class="badge-pill" style="background:var(--sky-soft);color:var(--sky-text);">💡 ${catL[pr.category]} · ${actL[pr.action]}</span>${pr.cost?`<span class="badge-pill">${pr.cost} 🪙</span>`:''}</div>
               <div class="fw-bold">${pr.action==='edit'&&pr.oldTitle?`<span class="txt-muted" style="text-decoration:line-through;font-size:13px;">${escapeHtml(pr.oldIcon||'')} ${escapeHtml(pr.oldTitle)}</span> → `:''}${escapeHtml(pr.icon)} ${escapeHtml(pr.title)}</div>
               ${pr.comment?`<div class="info-flat" style="padding:8px 10px;font-size:13.5px;">«${escapeHtml(pr.comment)}»</div>`:''}
-              <div class="grid-2"><button type="button" onclick="AchivkiAPI.reviewProposal('${pr.id}','approved')" class="btn btn-accent btn-xs">✅ Одобрить</button><button type="button" onclick="App.openTweakProposalModal('${pr.id}')" class="btn btn-setup btn-xs">✏️ Подправить</button></div>
+              <div class="grid-2"><button type="button" onclick="App.openApproveProposalScopeModal('${pr.id}')" class="btn btn-accent btn-xs">✅ Одобрить</button><button type="button" onclick="App.openTweakProposalModal('${pr.id}')" class="btn btn-setup btn-xs">✏️ Подправить</button></div>
               <button type="button" onclick="App.openDeclineProposalModal('${pr.id}')" class="btn btn-soft btn-xs btn-full">💬 Отклонить с ответом</button>
             </div>`).join('')}
           </div>`;
@@ -3598,7 +4400,7 @@
           <div class="col mb-4">
             ${day.vacation||isVac ? `<div class="info-flat info-sky fw-extra" style="text-align:center;">🏖️ День в режиме отпуска!</div>`
             : day.skipped ? `<div class="info-flat col" style="text-align:center;gap:8px;"><div class="fw-extra">⏸️ Пауза дня (${escapeHtml(day.skipReason||'пауза')})</div>${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
-            : day.closed ? `<div class="info-flat ${day.consequenceTriggered?'info-amber':'info-accent'} col" style="text-align:center;gap:6px;"><div class="fw-extra">${day.consequenceTriggered?'⚠️ Последствие из согласованного списка (жетоны не сгорают)':`✅ День завершён! +${day.tokensEarned} 🪙`}</div>${day.consequenceTitle?`<div class="txt-info">${escapeHtml(day.consequenceTitle)}</div>`:''}${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;margin-top:4px;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
+            : day.closed ? `<div class="info-flat ${day.consequenceTriggered?'info-amber':'info-accent'} col" style="text-align:center;gap:6px;"><div class="fw-extra">${day.consequenceTriggered?'⚠️ Последствие из согласованного списка (жетоны не сгорают)':`✅ День завершён! +${day.tokensEarned} 🪙`}</div>${day.consequenceTitle?`<div class="txt-info">${escapeHtml(day.consequenceTitle)}</div>`:''}${day.closedByName?`<div class="txt-muted" style="font-size:12.5px;">Итог подвёл: ${escapeHtml(day.closedByName)}</div>`:''}${!isChild && dStr===todayStr() ? `<button type="button" onclick="App.confirmReopenDay('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;margin-top:4px;">✏️ Пересмотреть итоги дня</button>` : ''}</div>`
             : isChild ? (day.childSubmitted
               ? `<div class="info-flat info-amber col" style="text-align:center;gap:8px;"><div class="fw-extra">⏳ Итоги дня отправлены родителю — ждём проверку!</div><button type="button" onclick="App.submitDayForReview('${dStr}')" class="btn btn-soft btn-xs" style="align-self:center;">Отправить ещё раз</button></div>`
               : `<button type="button" onclick="App.submitDayForReview('${dStr}')" class="btn btn-accent btn-full">Отправить итоги дня родителю 🪙</button>`)
@@ -3609,7 +4411,7 @@
           <h3 class="h3 mb-3">История</h3>
           ${state.history.length===0?`<div class="info-flat txt-muted" style="text-align:center;">Пока пусто — честный старт с нуля!</div>`:`<div class="col">${state.history.slice(0,8).map(h => {
       const canDel = !isChild && (h.isExtra || String(h.id || '').startsWith('h_e_'));
-      return `<div class="card row-between" style="padding:12px 14px;"><div style="min-width:0;flex:1;"><div class="fw-bold" style="font-size:15px;">${escapeHtml(h.title)}</div><div class="txt-muted" style="font-size:13px;">${formatHumanDate(h.date)}${h.note?' · '+escapeHtml(h.note):''}</div></div><div class="row" style="gap:6px;flex-shrink:0;">${h.delta!==0?`<span class="badge-pill">${h.delta>0?'+'+h.delta:h.delta} 🪙</span>`:''}${canDel?`<button type="button" onclick="App.confirmDeleteExtra('${h.id}')" class="icon-btn" style="width:32px;height:32px;font-size:14px;" title="Убрать запись">✕</button>`:''}</div></div>`;
+      return `<div class="card row-between" style="padding:12px 14px;"><div style="min-width:0;flex:1;"><div class="fw-bold" style="font-size:15px;">${escapeHtml(h.title)}</div><div class="txt-muted" style="font-size:13px;">${formatHumanDate(h.date)}${h.note?' · '+escapeHtml(h.note):''}${h.authorName?' · Автор: '+escapeHtml(h.authorName):''}</div></div><div class="row" style="gap:6px;flex-shrink:0;">${h.delta!==0?`<span class="badge-pill">${h.delta>0?'+'+h.delta:h.delta} 🪙</span>`:''}${canDel?`<button type="button" onclick="App.confirmDeleteExtra('${h.id}')" class="icon-btn" style="width:32px;height:32px;font-size:14px;" title="Убрать запись">✕</button>`:''}</div></div>`;
     }).join('')}</div>`}
         `;
       }
@@ -3796,6 +4598,111 @@
           </div>`;
         }
 
+
+        if (sec === 'catalog') {
+          const fam = getActiveFamilyV6();
+          ensureFamilyCatalogV6(fam);
+          const cat = state.drafts.catalogTab || 'tasks';
+          const items = fam.catalog[cat] || [];
+          const multiChild = fam.childOrder.length > 1;
+          const canEdit = canCurrentUser('extendedEdit');
+          return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+            <h2 class="h2 mb-3">📋 Общий каталог семьи</h2>
+            <div class="col" style="gap:12px;">
+              <div class="chip-row">
+                <button type="button" onclick="App.setCatalogTab('tasks')" class="chip ${cat==='tasks'?'active-setup':''}">✅ Дела</button>
+                <button type="button" onclick="App.setCatalogTab('rewards')" class="chip ${cat==='rewards'?'active-amber':''}">🎁 Награды</button>
+                <button type="button" onclick="App.setCatalogTab('consequences')" class="chip ${cat==='consequences'?'active-sky':''}">⏸️ Последствия</button>
+              </div>
+              ${multiChild && canEdit ? `<button type="button" onclick="AchivkiAPI.enableAllCatalogForChildren('${cat}')" class="btn btn-setup btn-sm btn-full">✓ Включить всем детям</button>` : ''}
+              ${items.map(it => `
+                <div class="card col" style="gap:10px;padding:13px 14px;">
+                  <div class="row-between">
+                    <div class="row" style="gap:8px;"><span style="font-size:22px;">${escapeHtml(it.icon || '⭐')}</span><span class="fw-extra" style="font-size:15px;">${escapeHtml(it.title)}</span></div>
+                    ${cat === 'rewards' && it.cost ? `<span class="badge-pill">${it.cost} 🪙</span>` : ''}
+                  </div>
+                  <div class="skill-chips">
+                    ${fam.childOrder.map(cid => {
+                      const ch = fam.children[cid];
+                      const cName = (ch && ch.profile && ch.profile.childName) || 'Ребёнок';
+                      const on = !!(it.enabledFor && it.enabledFor[cid]);
+                      return `<button type="button" ${canEdit ? `onclick="AchivkiAPI.toggleCatalogForChild('${cat}','${it.id}','${cid}')"` : 'disabled'} class="chip ${on ? 'active-accent' : ''}" style="padding:6px 10px;font-size:13px;">${on ? '✓ ' : ''}${escapeHtml(cName)}</button>`;
+                    }).join('')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>`;
+        }
+        if (sec === 'economy') {
+          const r = state.rules || {};
+          const canEdit = canCurrentUser('manageFamily');
+          return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+            <h2 class="h2 mb-3">🪙 Экономика семьи</h2>
+            <div class="col" style="gap:12px;">
+              <div class="card row-between">
+                <div><div class="fw-extra">🔥 Бонус за неделю без пропусков</div><div class="txt-muted" style="font-size:13px;">По умолчанию: +3 🪙</div></div>
+                <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{weekBonusTokens:Math.max(0,(state.rules.weekBonusTokens||3)-1)}})" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">+${r.weekBonusTokens??3} 🪙</span><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{weekBonusTokens:Math.min(20,(state.rules.weekBonusTokens||3)+1)}})" class="icon-btn" style="width:34px;height:34px;">+</button></div>
+              </div>
+              <div class="card row-between">
+                <div><div class="fw-extra">🧊 Стоимость заморозки серии</div><div class="txt-muted" style="font-size:13px;">По умолчанию: 3 🪙</div></div>
+                <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{freezeCost:Math.max(1,(state.rules.freezeCost||3)-1)}})" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">${r.freezeCost??3} 🪙</span><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{freezeCost:Math.min(15,(state.rules.freezeCost||3)+1)}})" class="icon-btn" style="width:34px;height:34px;">+</button></div>
+              </div>
+              <div class="card col" style="gap:8px;">
+                <div class="row-between"><div class="fw-extra">🏅 Медалька месяца</div><span class="badge-pill">Порог: ${r.monthThresholdPct||80}%</span></div>
+                <div class="txt-info txt-muted">Награда: <strong>${escapeHtml(formatMonthMedalBonus())}</strong></div>
+                <div class="row-between">
+                  <span class="txt-info">Порог успешных дней</span>
+                  <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{monthThresholdPct:Math.max(50,(state.rules.monthThresholdPct||80)-5)}})" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:46px;text-align:center;">${r.monthThresholdPct||80}%</span><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{monthThresholdPct:Math.min(100,(state.rules.monthThresholdPct||80)+5)}})" class="icon-btn" style="width:34px;height:34px;">+</button></div>
+                </div>
+              </div>
+            </div>`;
+        }
+        if (sec === 'family_mgmt') {
+          const fam = getActiveFamilyV6();
+          ensureFamilyAccessV6(fam);
+          if (!canCurrentUser('manageFamily')) {
+            return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button><div class="info-flat info-amber">🔒 Управление семьёй, приглашениями и удалением доступно только родителям.</div>`;
+          }
+          const members = Object.values(fam.members).filter(m => !m.revoked);
+          const pendingDels = (fam.pendingDeletions || []).filter(r => r.status === 'pending');
+          const activeInvites = Object.values(fam.invites || {}).filter(inv => !inv.used && Date.now() < Number(inv.expiresAt || 0));
+          return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+            <div class="row-between mb-3"><h2 class="h2">👥 Управление семьёй</h2><button type="button" onclick="App.openCreateInviteModal()" class="btn btn-setup btn-xs">+ Пригласить</button></div>
+            <div class="col" style="gap:12px;">
+              <div class="card row-between">
+                <div><div class="fw-extra">🧒 Дети в семье (${fam.childOrder.length})</div><div class="txt-muted" style="font-size:13px;">${escapeHtml(fam.childOrder.map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок').join(', '))}</div></div>
+                <button type="button" onclick="App.openAddChildModal()" class="btn btn-soft btn-xs">+ Ребёнок</button>
+              </div>
+              ${activeInvites.length ? `<div class="card col" style="gap:6px;border-color:var(--sky);background:var(--sky-soft);"><div class="fw-extra" style="font-size:13px;color:var(--sky-text);">🎟️ Активные инвайт-коды (24 ч, одноразовые)</div>${activeInvites.map(inv => `<div class="row-between info-flat" style="padding:8px 10px;"><span class="fw-extra" style="font-family:ui-monospace,monospace;">${escapeHtml(inv.code)}</span><span class="txt-muted" style="font-size:12.5px;">${inv.role==='parent'?'Родитель':'Наблюдатель'}</span><button type="button" onclick="App.copyInviteCode('${inv.code}')" class="btn btn-soft btn-xs">📋</button></div>`).join('')}</div>` : ''}
+              ${members.map(m => {
+                const isObs = m.role === 'observer';
+                const isSelf = m.id === fam.localMemberId;
+                const p = m.perms || defaultObserverPerms();
+                return `<div class="card col" style="gap:10px;">
+                  <div class="row-between">
+                    <div><div class="fw-extra">${escapeHtml(m.name)} ${isSelf ? '(вы)' : ''}</div><div class="txt-muted fw-bold" style="font-size:12.5px;">${isObs ? '👀 Наблюдатель' : '👤 Родитель'} · ${m.childScope === 'all' ? 'Все дети' : `Детей: ${(m.childScope||[]).length}`}</div></div>
+                    ${!isSelf ? `<button type="button" onclick="AchivkiAPI.revokeMemberAccess('${m.id}')" class="btn btn-rose btn-xs">Отозвать</button>` : ''}
+                  </div>
+                  ${isObs ? `<div class="col" style="gap:8px;padding-top:6px;border-top:1px solid var(--border);">
+                    <div class="row-between"><span class="txt-info">Отметка дел и итоги дня</span><button type="button" onclick="App.toggleObsPerm('${m.id}','dailyOps')" class="toggle-switch ${p.dailyOps?'on':''}"><span class="toggle-knob"></span></button></div>
+                    <div class="row-between"><span class="txt-info">Одобрение наград</span><button type="button" onclick="App.toggleObsPerm('${m.id}','approveRewards')" class="toggle-switch ${p.approveRewards?'on':''}"><span class="toggle-knob"></span></button></div>
+                    <div class="row-between"><span class="txt-info">Редактирование дел, наград и предложений</span><button type="button" onclick="App.toggleObsPerm('${m.id}','extendedEdit')" class="toggle-switch ${p.extendedEdit?'on':''}"><span class="toggle-knob"></span></button></div>
+                  </div>` : ''}
+                </div>`;
+              }).join('')}
+              ${pendingDels.length ? `<div class="card col" style="border-color:var(--rose);background:var(--rose-soft);gap:8px;">
+                <div class="fw-extra" style="color:var(--rose-text);">⏳ Взаимное подтверждение (автоотмена 48 ч)</div>
+                ${pendingDels.map(r => `<div class="row-between info-flat" style="padding:10px 12px;"><div style="font-size:13.5px;"><strong>${r.kind==='family'?'Семья':'Ребёнок'}:</strong> ${escapeHtml(r.targetName)}</div><div class="row" style="gap:6px;">${!r.approvals.includes(fam.localMemberId) ? `<button type="button" onclick="AchivkiAPI.confirmDeletion('${r.id}')" class="btn btn-rose btn-xs">Подтвердить</button>` : '<span class="txt-muted fw-bold" style="font-size:12px;">Ждём 2-го</span>'}<button type="button" onclick="AchivkiAPI.cancelDeletion('${r.id}')" class="btn btn-soft btn-xs">Отмена</button></div></div>`).join('')}
+              </div>` : ''}
+              <div class="card col" style="gap:8px;">
+                <div class="fw-extra txt-muted" style="font-size:13px;">Опасная зона (только родители)</div>
+                <div class="grid-2">
+                  <button type="button" onclick="AchivkiAPI.requestDeletion('child', state.v6.activeChildId)" class="btn btn-soft btn-xs">Удалить ребёнка</button>
+                  <button type="button" onclick="AchivkiAPI.requestDeletion('family', '${fam.id}')" class="btn btn-rose btn-xs">Удалить семью</button>
+                </div>
+              </div>
+            </div>`;
+        }
         if (sec === 'skill_ideas') {
           return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
             <h2 class="h2 mb-2">💡 Идеи навыков</h2>
@@ -3868,6 +4775,16 @@
                 <button type="button" onclick="App.autoLinkTelegramParentId()" class="btn btn-accent btn-xs">⚡ Включить для меня</button>
                 <button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">📨 Проверить</button>
               </div>
+              ${canCurrentUser('manageFamily') && state.v6 && state.v6.familyOrder && state.v6.familyOrder.length ? `
+                <div class="col" style="gap:8px;padding-top:8px;border-top:1px solid var(--border);">
+                  <div class="fw-extra" style="font-size:13.5px;">🔔 Уведомления по семьям</div>
+                  ${state.v6.familyOrder.map(fid => {
+                    const f = state.v6.families[fid]; if (!f) return '';
+                    const on = isFamilyNotifEnabled(fid);
+                    return `<div class="row-between"><span class="txt-info fw-bold">🏠 ${escapeHtml(f.name||'Семья')}</span><button type="button" onclick="App.toggleFamilyNotif('${fid}')" class="toggle-switch ${on?'on':''}"><span class="toggle-knob"></span></button></div>`;
+                  }).join('')}
+                </div>
+              ` : ''}
             </div>
             <div class="card col mb-4"><div class="h3">🌗 Тема оформления</div><div class="grid-3">${[['light','☀️ День'],['night','🌙 Ночь'],['auto','🌗 Авто']].map(([m,l]) => `<button type="button" onclick="AchivkiAPI.updateSettings({theme:{mode:'${m}'}})" class="chip ${state.theme.mode===m?'active-setup':''}" style="text-align:center;">${l}</button>`).join('')}</div>
               <div class="grid-2 mt-2">
@@ -3926,21 +4843,47 @@
         }
 
         const isVac = !!(state.vacation && state.vacation.active), pending = AchivkiAPI.getPendingCount();
-        return `<h2 class="h2 mb-4">Ещё (Родитель)</h2><div class="col">
-          <button type="button" onclick="App.setMore('inbox')" class="card row-between" style="text-align:left;${pending>0?'border-color:var(--setup);background:var(--setup-soft);':''}"><div class="row"><span style="font-size:24px;">📩</span><div><div class="fw-bold">Входящие от ребёнка</div><div class="txt-muted" style="font-size:13px;">${pending>0?`Ждут ответа: ${pending}`:'Новых заявок нет'}</div></div></div>${pending>0?`<span class="notif-badge">${pending}</span>`:`<span class="txt-muted fw-extra">→</span>`}</button>
-          <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">🔑</span><div><div class="fw-bold">Код семьи</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${escapeHtml(state.familyCode)} · ${getShortSyncInfo().label || 'подключение'}`:'Создать для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Создать'}</span></button>
-          <button type="button" onclick="App.openChildDeviceGuideModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📲</span><div><div class="fw-bold">Установить на устройство ребёнка</div><div class="txt-muted" style="font-size:13px;">Инструкция для планшета/телефона без Telegram</div></div></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
-          <button type="button" onclick="App.openVacationModal(${!isVac})" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🏖️</span><div><div class="fw-bold">Режим отпуска</div><div class="txt-muted" style="font-size:13px;">${isVac?'Включён':'Выключен'}</div></div></div><span class="chip ${isVac?'active-sky':''}" style="padding:5px 10px;font-size:13px;">${isVac?'Вкл':'Выкл'}</span></button>
-          <button type="button" onclick="App.editC1()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Редактировать Договор №1</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.editC2()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">${state.skillContract.skipped?'Подключить Этап 2: Навык':'Редактировать Договор №2'}</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.setMore('skill_ideas')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><div><div class="fw-bold">Идеи навыков</div><div class="txt-muted" style="font-size:13px;">Посмотреть каталог без изменения договора</div></div></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">Напоминания и тема</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.setMore('method')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🧠</span><span class="fw-bold">О методе и источниках</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.setMore('creators')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💛</span><span class="fw-bold">О создателях</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.openDemoModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><span class="fw-bold">Демо-инструкция</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.openSupport()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💬</span><span class="fw-bold">Поддержка / Обратная связь</span></div><span class="txt-muted fw-extra">→</span></button>
-          <button type="button" onclick="App.openResetModal()" class="card row-between mt-3" style="text-align:left;border-color:var(--rose);background:var(--rose-soft);color:var(--rose-text);"><div class="row"><span style="font-size:24px;">🔄</span><div><div class="fw-extra">Сбросить всё / Начать заново</div><div style="font-size:13px;opacity:0.85;">Очистить профиль, договоры, жетоны и историю</div></div></div><span class="fw-extra">→</span></button>
+        const fam = getActiveFamilyV6();
+        ensureFamilyAccessV6(fam);
+        ensureFamilyCatalogV6(fam);
+        const curMem = getCurrentMemberV6(fam);
+        const isObserver = !!(curMem && curMem.role === 'observer');
+        const showInbox = !isObserver || canCurrentUser('approveRewards');
+        const childName = (state.profile && state.profile.childName) || 'Ребёнок';
+        const famName = (fam && fam.name) || 'Наша семья';
+        const childNamesList = (fam.childOrder || []).map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок').join(', ');
+
+        return `<h2 class="h2 mb-3">Ещё (${isObserver ? 'Наблюдатель' : 'Родитель'})</h2>
+        <div class="col" style="gap:16px;">
+          <div class="col" style="gap:8px;">
+            <div class="skill-block-label">Для ${escapeHtml(childName)}</div>
+            ${showInbox ? `<button type="button" onclick="App.setMore('inbox')" class="card row-between" style="text-align:left;${pending>0?'border-color:var(--setup);background:var(--setup-soft);':''}"><div class="row"><span style="font-size:24px;">📩</span><div><div class="fw-bold">Входящие от ${escapeHtml(childName)}</div><div class="txt-muted" style="font-size:13px;">${pending>0?`Ждут ответа: ${pending}`:'Новых заявок нет'}</div></div></div>${pending>0?`<span class="notif-badge">${pending}</span>`:`<span class="txt-muted fw-extra">→</span>`}</button>` : ''}
+            ${canCurrentUser('extendedEdit') ? `<button type="button" onclick="App.editC1()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><span class="fw-bold">Договор №1 (Рутина)</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.editC2()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">${state.skillContract.skipped?'Подключить Этап 2: Навык':'Договор №2 (Навык)'}</span></div><span class="txt-muted fw-extra">→</span></button>` : ''}
+            <button type="button" onclick="App.setMore('skill_ideas')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><div><div class="fw-bold">Идеи навыков</div><div class="txt-muted" style="font-size:13px;">Просмотр техник без изменения договора</div></div></div><span class="txt-muted fw-extra">→</span></button>
+          </div>
+
+          <div class="col" style="gap:8px;">
+            <div class="skill-block-label" style="margin-bottom:0;">Для всей семьи ${escapeHtml(famName)}</div>
+            <div class="txt-muted fw-bold" style="font-size:12.5px;margin-top:-4px;">Распространяется на: ${escapeHtml(childNamesList)}</div>
+            <button type="button" onclick="App.setMore('catalog')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📋</span><div><div class="fw-bold">Общий каталог</div><div class="txt-muted" style="font-size:13px;">Дела, награды и последствия по детям</div></div></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('economy')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🪙</span><div><div class="fw-bold">Экономика семьи</div><div class="txt-muted" style="font-size:13px;">Недельный бонус +${state.rules.weekBonusTokens??3}, заморозка ${state.rules.freezeCost??3} 🪙</div></div></div><span class="txt-muted fw-extra">→</span></button>
+            ${canCurrentUser('manageFamily') ? `<button type="button" onclick="App.setMore('family_mgmt')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">👥</span><div><div class="fw-bold">Управление семьёй</div><div class="txt-muted" style="font-size:13px;">Роли, инвайты INV-XXXXXX, права, удаление</div></div></div><span class="txt-muted fw-extra">→</span></button>` : ''}
+            <button type="button" onclick="App.openVacationModal(${!isVac})" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🏖️</span><div><div class="fw-bold">Режим отпуска</div><div class="txt-muted" style="font-size:13px;">${isVac?'Включён':'Выключен'}</div></div></div><span class="chip ${isVac?'active-sky':''}" style="padding:5px 10px;font-size:13px;">${isVac?'Вкл':'Выкл'}</span></button>
+          </div>
+
+          <div class="col" style="gap:8px;">
+            <div class="skill-block-label">Настройки и о методе</div>
+            <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">🔑</span><div><div class="fw-bold">Код семьи</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${escapeHtml(state.familyCode)} · ${getShortSyncInfo().label || 'подключение'}`:'Создать для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Создать'}</span></button>
+            <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
+            <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">Напоминания, Telegram и тема</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('method')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🧠</span><span class="fw-bold">О методе и источниках</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.openChildDeviceGuideModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📲</span><div><div class="fw-bold">Установить на устройство ребёнка</div><div class="txt-muted" style="font-size:13px;">Режим детского планшета</div></div></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('creators')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💛</span><span class="fw-bold">О создателях</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.openDemoModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><span class="fw-bold">Демо-инструкция</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.openSupport()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💬</span><span class="fw-bold">Поддержка / Обратная связь</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.openResetModal()" class="card row-between mt-2" style="text-align:left;border-color:var(--rose);background:var(--rose-soft);color:var(--rose-text);"><div class="row"><span style="font-size:24px;">🔄</span><div><div class="fw-extra">Сбросить всё / Начать заново</div><div style="font-size:13px;opacity:0.85;">Очистить профиль, договоры, жетоны и историю</div></div></div><span class="fw-extra">→</span></button>
+          </div>
         </div>`;
       }
 
@@ -4042,10 +4985,11 @@
           AchivkiAPI.setParentPin({ enabled: en, code, secretQuestion: q, secretAnswer: a });
           closeModal(); if (toChild) AchivkiAPI.setRole('child'); else showToast(en?'🔐 PIN сохранён':'PIN выключен');
         },
-        openPinEntryModal() {
+        openPinEntryModal(onSuccess, heading) {
           pinEntryBuffer = ''; detachPinKey();
+          window._pendingPinAction = typeof onSuccess === 'function' ? onSuccess : () => AchivkiAPI.setRole('parent');
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()" style="text-align:center;">
-            <div class="row-between"><h3 class="h3">🔐 Вход для родителя</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="row-between"><h3 class="h3">${escapeHtml(heading || '🔐 Вход для родителя')}</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
             <div class="pin-dots" id="pin-dots"><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span></div>
             <div id="pin-entry-err" class="err-msg" style="min-height:20px;margin-top:0;"></div>
             <div class="pin-pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button type="button" class="pin-key" onclick="App.pressPinDigit('${n}')">${n}</button>`).join('')}<span class="pin-key pin-key-ghost"></span><button type="button" class="pin-key" onclick="App.pressPinDigit('0')">0</button><button type="button" class="pin-key" onclick="App.pressPinBack()">⌫</button></div>
@@ -4059,7 +5003,7 @@
           if (pinEntryBuffer.length >= 4) return;
           pinEntryBuffer += String(d); this.updatePinDots(false);
           if (pinEntryBuffer.length === 4) {
-            if (AchivkiAPI.verifyParentPin(pinEntryBuffer)) { closeModal(); AchivkiAPI.setRole('parent'); }
+            if (AchivkiAPI.verifyParentPin(pinEntryBuffer)) { const _cb = window._pendingPinAction; window._pendingPinAction = null; closeModal(); if (_cb) _cb(); else AchivkiAPI.setRole('parent'); }
             else { this.updatePinDots(true); const e = document.getElementById('pin-entry-err'); if (e) e.textContent = 'Неверный PIN-код'; setTimeout(() => { pinEntryBuffer = ''; this.updatePinDots(false); }, 450); }
           }
         },
@@ -4412,6 +5356,13 @@
           const errEl = document.getElementById('join-family-err');
           const btn = document.getElementById('btn-join-family');
           const raw = inp ? inp.value : '';
+          const upperRaw = String(raw || '').trim().toUpperCase();
+          if (/^INV-[A-Z0-9]{6}$/.test(upperRaw)) {
+            const res = AchivkiAPI.redeemInviteCode(upperRaw, { startOnboarding: true });
+            if (res && res.ok) { closeModal(); playGentleChime(); showToast(`🟢 Приглашение ${upperRaw} активировано!`); }
+            else if (errEl) errEl.textContent = (res && res.error) || 'Не удалось применить код';
+            return;
+          }
           const norm = AchivkiCloud.normalizeFamilyCode(raw);
           if (inp && norm) inp.value = norm;
           if (!norm || norm.length < 6) {
@@ -4804,9 +5755,15 @@ service cloud.firestore {
           return list;
         },
         sendTelegramNotif(text, opts) {
+          const isSupport = !!(opts && opts.support);
+          if (!isSupport) {
+            const _fam = getActiveFamilyV6();
+            const _mem = getCurrentMemberV6(_fam);
+            if (_mem && _mem.role === 'observer') return false;
+            if (!isFamilyNotifEnabled(_fam && _fam.id)) return false;
+          }
           const ns = state.notifSettings || {};
           const url = ns.gasUrl || SUPPORT_GAS_URL;
-          const isSupport = !!(opts && opts.support);
           const chatIds = isSupport ? [SUPPORT_CHAT_ID] : this.getParentTelegramChatIds();
           if (!url || !chatIds.length) return false;
           try {
@@ -5062,6 +6019,185 @@ service cloud.firestore {
           } catch (e) {}
           closeModal(); showToast('Спасибо! Сообщение отправлено автору 💛');
         },
+
+        requireParentPinIfNeeded(actionFn, heading) {
+          const isTablet = AchivkiAPI.isChildTabletMode();
+          const hasPin = !!(state.parentPin && state.parentPin.enabled && String(state.parentPin.code || '').length === 4);
+          if (!isTablet && hasPin) {
+            this.openPinEntryModal(actionFn, heading || '🔐 Подтвердите PIN-кодом');
+            return;
+          }
+          actionFn();
+        },
+        openProfileSwitcherModal() {
+          migrateStateToV6();
+          syncActiveToV6();
+          const v6 = state.v6;
+          const isTablet = AchivkiAPI.isChildTabletMode();
+          const famIds = isTablet ? [v6.activeFamilyId] : v6.familyOrder;
+          const familiesHtml = famIds.map(fid => {
+            const fam = v6.families[fid];
+            if (!fam) return '';
+            const m = getCurrentMemberV6(fam);
+            const childrenHtml = fam.childOrder.filter(cid => isTablet || isChildInScope(m, cid)).map(cid => {
+              const ch = fam.children[cid];
+              if (!ch) return '';
+              const isActive = fid === v6.activeFamilyId && cid === v6.activeChildId;
+              const cName = (ch.profile && ch.profile.childName) || 'Ребёнок';
+              return `<button type="button" onclick="App.selectProfileFromSwitcher('${fid}','${cid}')" class="switcher-child-row ${isActive ? 'active' : ''}">
+                <div class="row" style="gap:10px;min-width:0;"><span style="font-size:22px;">🧒</span><div style="min-width:0;"><div class="fw-extra" style="font-size:15.5px;">${escapeHtml(cName)}</div><div class="txt-muted fw-bold" style="font-size:12.5px;">🪙 ${ch.tokens || 0} · 🔥 ${ch.streak || 0}</div></div></div>
+                <span class="fw-extra" style="color:var(--setup);">${isActive ? '✓' : '→'}</span>
+              </button>`;
+            }).join('');
+            return `<div class="col" style="gap:8px;">
+              <div class="row-between" style="padding:0 2px;"><span class="fw-extra txt-muted" style="font-size:12.5px;text-transform:uppercase;">🏠 ${escapeHtml(fam.name || 'Семья')}</span>${fam.familyCode ? `<span class="txt-muted fw-bold" style="font-size:12px;">${escapeHtml(fam.familyCode)}</span>` : ''}</div>
+              ${childrenHtml}
+            </div>`;
+          }).join('<hr style="border:none;border-top:1px solid var(--border);margin:4px 0;" />');
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">${isTablet ? '🧒 Выберите профиль' : '👨‍👩‍👧 Профиль и семьи'}</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="col" style="gap:12px;">${familiesHtml}</div>
+            ${!isTablet ? `
+              <hr style="border:none;border-top:1px solid var(--border);margin:4px 0;" />
+              <div class="col" style="gap:8px;">
+                <button type="button" onclick="App.closeModal();App.openJoinFamilyModal()" class="btn btn-setup btn-sm btn-full">+ Подключиться по коду</button>
+                <button type="button" onclick="App.openCreateFamilyModal()" class="btn btn-soft btn-sm btn-full">+ Создать семью</button>
+                <div class="grid-2 mt-2">
+                  <button type="button" onclick="App.confirmLeaveFamily()" class="btn btn-soft btn-xs">Выйти из семьи</button>
+                  <button type="button" onclick="App.confirmLogoutProfile()" class="btn btn-rose btn-xs">Выйти из профиля</button>
+                </div>
+              </div>
+            ` : `<div class="info-flat txt-muted" style="font-size:13px;text-align:center;">Режим детского планшета: показаны только дети текущей семьи.</div>`}
+          </div></div>`;
+        },
+        selectProfileFromSwitcher(familyId, childId) {
+          if (familyId === state.v6.activeFamilyId && childId === state.v6.activeChildId) { this.closeModal(); return; }
+          this.closeModal();
+          this.requireParentPinIfNeeded(() => { AchivkiAPI.switchProfile(familyId, childId); }, '🔐 Введите PIN для переключения');
+        },
+        openCreateFamilyModal() {
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">🏠 Создать новую семью</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <input id="new-fam-name" type="text" class="input input-sm" placeholder="Название семьи" />
+            <input id="new-fam-child" type="text" class="input input-sm" placeholder="Имя первого ребёнка" />
+            <div class="grid-2 mt-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Назад</button><button type="button" onclick="App.submitCreateFamily()" class="btn btn-setup btn-sm">Создать</button></div>
+          </div></div>`;
+        },
+        submitCreateFamily() {
+          const familyName = (document.getElementById('new-fam-name')?.value || '').trim();
+          const childName = (document.getElementById('new-fam-child')?.value || '').trim();
+          if (!childName) { showToast('Введите имя ребёнка'); return; }
+          this.closeModal();
+          this.requireParentPinIfNeeded(() => { AchivkiAPI.createNewFamily({ familyName, childName }); }, '🔐 PIN для создания семьи');
+        },
+        openAddChildModal() {
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">🧒 Добавить ребёнка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <input id="add-child-name" type="text" class="input input-sm" placeholder="Имя ребёнка" />
+            <div class="grid-2 mt-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.submitAddChild()" class="btn btn-setup btn-sm">Добавить</button></div>
+          </div></div>`;
+        },
+        submitAddChild() {
+          const childName = (document.getElementById('add-child-name')?.value || '').trim();
+          if (!childName) { showToast('Введите имя ребёнка'); return; }
+          this.closeModal();
+          AchivkiAPI.addChildToCurrentFamily({ childName });
+        },
+        confirmLeaveFamily() {
+          const fam = getActiveFamilyV6();
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <h3 class="h3">Выйти из семьи «${escapeHtml((fam && fam.name) || 'Семья')}»?</h3>
+            <p class="txt-info txt-muted">Данные в облаке не удалятся — семья исчезнет только с этого устройства.</p>
+            <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.leaveCurrentFamily(),'🔐 PIN для выхода из семьи')" class="btn btn-rose btn-sm">Выйти</button></div>
+          </div></div>`;
+        },
+        confirmLogoutProfile() {
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <h3 class="h3">Выйти из профиля?</h3>
+            <p class="txt-info txt-muted">Локальная сессия на этом устройстве будет очищена. Облачные данные семей сохранятся.</p>
+            <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.logoutProfile(),'🔐 PIN для выхода из профиля')" class="btn btn-rose btn-sm">Выйти</button></div>
+          </div></div>`;
+        },
+        openCreateInviteModal() {
+          const fam = getActiveFamilyV6();
+          ensureFamilyAccessV6(fam);
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">🎟️ Создать приглашение</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <label class="col" style="gap:4px;"><span class="txt-muted fw-bold" style="font-size:13px;">Роль</span>
+              <select id="inv-role" class="input input-sm" onchange="document.getElementById('inv-obs-perms').style.display=this.value==='observer'?'flex':'none'">
+                <option value="observer">👀 Наблюдатель (няня, бабушка, дедушка)</option>
+                <option value="parent">👤 Второй родитель</option>
+              </select>
+            </label>
+            <label class="col" style="gap:4px;"><span class="txt-muted fw-bold" style="font-size:13px;">Доступ к детям</span>
+              <select id="inv-scope" class="input input-sm">
+                <option value="all">Все дети семьи</option>
+                ${fam.childOrder.map(cid => `<option value="${cid}">${escapeHtml((fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок')}</option>`).join('')}
+              </select>
+            </label>
+            <div id="inv-obs-perms" class="col info-flat" style="gap:8px;padding:12px;">
+              <label class="row"><input id="inv-p-daily" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--setup);" /><span class="txt-info">Отметка дел и итоги дня</span></label>
+              <label class="row"><input id="inv-p-rew" type="checkbox" style="width:18px;height:18px;accent-color:var(--setup);" /><span class="txt-info">Одобрение наград</span></label>
+              <label class="row"><input id="inv-p-ext" type="checkbox" style="width:18px;height:18px;accent-color:var(--setup);" /><span class="txt-info">Редактирование дел, наград и предложений</span></label>
+            </div>
+            <div class="txt-muted" style="font-size:12.5px;">Код одноразовый, действует 24 часа.</div>
+            <button type="button" onclick="App.submitCreateInvite()" class="btn btn-setup btn-full">Создать код INV-XXXXXX</button>
+          </div></div>`;
+        },
+        submitCreateInvite() {
+          const role = document.getElementById('inv-role')?.value || 'observer';
+          const scVal = document.getElementById('inv-scope')?.value || 'all';
+          const childScope = scVal === 'all' ? 'all' : [scVal];
+          const perms = role === 'observer' ? {
+            dailyOps: !!document.getElementById('inv-p-daily')?.checked,
+            approveRewards: !!document.getElementById('inv-p-rew')?.checked,
+            extendedEdit: !!document.getElementById('inv-p-ext')?.checked
+          } : null;
+          const inv = AchivkiAPI.createInvite({ role, childScope, perms });
+          this.closeModal();
+          if (inv) copyTextSafe(inv.code, `Код приглашения ${inv.code} создан и скопирован 📋`);
+        },
+        copyInviteCode(code) { copyTextSafe(code, `Код ${code} скопирован 📋`); },
+        toggleObsPerm(memberId, permKey) {
+          const fam = getActiveFamilyV6();
+          const m = fam && fam.members && fam.members[memberId];
+          if (!m) return;
+          const cur = (m.perms || defaultObserverPerms())[permKey];
+          AchivkiAPI.updateObserverAccess(memberId, { perms: { [permKey]: !cur } });
+        },
+        setCatalogTab(tab) { state.drafts.catalogTab = tab; saveState({ skipCloud: true }); render(); },
+        toggleFamilyNotif(familyId) { setFamilyNotifEnabled(familyId, !isFamilyNotifEnabled(familyId)); },
+        openApproveProposalScopeModal(proposalId) {
+          const fam = getActiveFamilyV6();
+          const childName = (state.profile && state.profile.childName) || 'Ребёнок';
+          const prop = (state.proposals || []).find(p => p.id === proposalId);
+          if (!prop) return;
+          if (prop.action !== 'add' || fam.childOrder.length <= 1) {
+            AchivkiAPI.applyProposalWithScope(proposalId, 'child');
+            return;
+          }
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">Куда добавить предложение?</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="info-flat">${escapeHtml(prop.icon || '⭐')} <strong>${escapeHtml(prop.title)}</strong></div>
+            <button type="button" onclick="App.closeModal();AchivkiAPI.applyProposalWithScope('${proposalId}','family')" class="btn btn-setup btn-full">👨‍👩‍👧 Добавить всей семье</button>
+            <button type="button" onclick="App.closeModal();AchivkiAPI.applyProposalWithScope('${proposalId}','child')" class="btn btn-soft btn-full">🧒 Только для ${escapeHtml(childName)}</button>
+          </div></div>`;
+        },
+        nextJoinOnboardingStep() {
+          if (!state.drafts.joinOnboarding) return;
+          state.drafts.joinOnboarding.step = Math.min(2, (Number(state.drafts.joinOnboarding.step) || 0) + 1);
+          saveState({ skipCloud: true }); render();
+        },
+        finishJoinOnboarding(readPin) {
+          if (readPin) {
+            const pin = (document.getElementById('join-pin-input')?.value || '').replace(/\D/g, '').slice(0, 4);
+            if (pin.length === 4) AchivkiAPI.setParentPin({ enabled: true, code: pin });
+          }
+          state.drafts.joinOnboarding = { active: false, role: 'parent', step: 0, familyId: null };
+          state.onboardingDone = true;
+          saveState({ skipCloud: true }); render();
+          showToast('Добро пожаловать в «Ачивки»! 🎉');
+        },
         openResetModal() {
           const cloudNote = state.familyCode ? ` Данные в облаке по коду <strong>${escapeHtml(state.familyCode)}</strong> не удаляются — это устройство просто отключится от семьи.` : '';
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><h3 class="h3">🔄 Сбросить всё на этом устройстве?</h3><p class="txt-info txt-muted">Профиль, договоры, жетоны, PIN и история будут очищены локально.${cloudNote}</p><div class="grid-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();AchivkiAPI.resetAll();showToast('Данные сброшены');" class="btn btn-rose btn-sm">Сбросить</button></div></div></div>`;
@@ -5071,10 +6207,73 @@ service cloud.firestore {
       // =======================================================================
       // ГЛАВНЫЙ РЕНДЕР И ЗАПУСК
       // =======================================================================
+
+      function renderJoinOnboardingV6() {
+        const jo = state.drafts && state.drafts.joinOnboarding;
+        if (!jo || !jo.active) return '';
+        const fam = getActiveFamilyV6();
+        ensureFamilyAccessV6(fam);
+        const m = getCurrentMemberV6(fam);
+        const isObs = jo.role === 'observer';
+        const step = Math.max(0, Math.min(2, Number(jo.step) || 0));
+        const famName = (fam && fam.name) || 'Наша семья';
+        const childNames = (fam && fam.childOrder || [])
+          .filter(cid => isChildInScope(m, cid))
+          .map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок')
+          .join(', ') || 'Ребёнок';
+        const selTasks = getSelectedTasks();
+
+        if (step === 0) {
+          return `<div class="screen-wrap">
+            <div class="col" style="gap:14px;">
+              <div class="row-between">
+                <span class="mode-pill">${isObs ? '👀 Наблюдатель · 1 из 3' : '👤 Второй родитель · 1 из 3'}</span>
+                ${!isObs ? `<button type="button" onclick="App.finishJoinOnboarding()" class="btn-link">Пропустить</button>` : ''}
+              </div>
+              <h2 class="h2">${isObs ? `Добро пожаловать в семью «${escapeHtml(famName)}»` : 'Как устроены «Ачивки»'}</h2>
+              ${isObs
+                ? `<div class="info-flat info-sky">Вы подключены как <strong>наблюдатель</strong>. Доступные дети: <strong>${escapeHtml(childNames)}</strong>.</div><div class="card col" style="gap:8px;"><div class="fw-extra">Что вы сможете делать</div><div class="txt-info txt-muted">Помогать отмечать ежедневные дела и видеть прогресс без риска случайно изменить настройки семьи.</div></div>`
+                : `<div class="info-flat info-setup">Ежедневная рутина приносит жетоны, а заработанные жетоны не сгорают. Все изменения синхронизируются между устройствами родителей.</div><div class="card col" style="gap:8px;"><div class="fw-extra">Семья «${escapeHtml(famName)}»</div><div class="txt-info txt-muted">Дети: <strong>${escapeHtml(childNames)}</strong> · Дел в рутине: <strong>${selTasks.length}</strong></div></div>`}
+            </div>
+            <div class="sticky-footer"><button type="button" onclick="App.nextJoinOnboardingStep()" class="btn btn-setup btn-full">Далее →</button></div>
+          </div>`;
+        }
+        if (step === 1) {
+          const p = (m && m.perms) || defaultObserverPerms();
+          return `<div class="screen-wrap">
+            <div class="col" style="gap:14px;">
+              <div class="row-between">
+                <span class="mode-pill">${isObs ? '👀 Наблюдатель · 2 из 3' : '👤 Второй родитель · 2 из 3'}</span>
+                ${!isObs ? `<button type="button" onclick="App.finishJoinOnboarding()" class="btn-link">Пропустить</button>` : ''}
+              </div>
+              <h2 class="h2">${isObs ? 'Ваши права и договор' : 'Договор семьи'}</h2>
+              ${isObs ? `<div class="card col" style="gap:8px;"><div class="fw-extra">Выданные права</div><div class="txt-info">${p.dailyOps ? '✅' : '⛔'} Отметка дел и итоги дня</div><div class="txt-info">${p.approveRewards ? '✅' : '⛔'} Одобрение наград</div><div class="txt-info">${p.extendedEdit ? '✅' : '⛔'} Редактирование дел, наград и предложений</div></div>` : ''}
+              <div class="card col" style="gap:8px;"><div class="fw-extra">📜 Актуальные дела (${selTasks.length})</div>${selTasks.slice(0, 8).map(t => `<div class="txt-info">${escapeHtml(t.icon || '⭐')} ${escapeHtml(t.title)}</div>`).join('')}</div>
+            </div>
+            <div class="sticky-footer"><button type="button" onclick="App.nextJoinOnboardingStep()" class="btn btn-setup btn-full">Далее →</button></div>
+          </div>`;
+        }
+        const notifOn = isFamilyNotifEnabled(fam && fam.id);
+        return `<div class="screen-wrap">
+          <div class="col" style="gap:14px;">
+            <span class="mode-pill">${isObs ? '👀 Наблюдатель · 3 из 3' : '👤 Второй родитель · 3 из 3'}</span>
+            <h2 class="h2">${isObs ? 'PIN-код на старте' : 'Уведомления и PIN-код'}</h2>
+            ${!isObs ? `<div class="card row-between"><div><div class="fw-extra">🔔 Уведомления семьи</div><div class="txt-muted" style="font-size:13px;">Получать события по «${escapeHtml(famName)}»</div></div><button type="button" onclick="App.toggleFamilyNotif('${fam.id}')" class="toggle-switch ${notifOn ? 'on' : ''}"><span class="toggle-knob"></span></button></div>` : ''}
+            <div class="card col" style="gap:10px;">
+              <div class="fw-extra">🔐 4-значный PIN-код на этом устройстве</div>
+              <div class="txt-muted" style="font-size:13px;">Защитит переключение профилей и вход во взрослый режим.</div>
+              <input id="join-pin-input" type="password" inputmode="numeric" maxlength="4" class="input" style="text-align:center;font-size:22px;letter-spacing:8px;" placeholder="••••" oninput="this.value=this.value.replace(/\\D/g,'').slice(0,4)" />
+            </div>
+          </div>
+          <div class="sticky-footer"><button type="button" onclick="App.finishJoinOnboarding(true)" class="btn btn-accent btn-full">Готово — открыть кабинет 🚀</button></div>
+        </div>`;
+      }
+
       function render() {
         const root = document.getElementById('app-root'); if (!root) return;
         try {
-          if (state.activeTab === 'shop_preview') root.innerHTML = `<div class="screen-wrap" style="padding-bottom:32px;">${renderShopTab()}</div>`;
+          if (state.drafts && state.drafts.joinOnboarding && state.drafts.joinOnboarding.active) root.innerHTML = renderJoinOnboardingV6();
+          else if (state.activeTab === 'shop_preview') root.innerHTML = `<div class="screen-wrap" style="padding-bottom:32px;">${renderShopTab()}</div>`;
           else if (!state.onboardingDone || state.activeTab === 'edit_c1' || state.activeTab === 'edit_c2') {
             root.innerHTML = renderOnboarding();
             if (state.step === 'intro') setTimeout(initCarouselSwipe, 20);
