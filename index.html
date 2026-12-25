@@ -2142,7 +2142,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.1.1';
+      const APP_BUILD = '6.2.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2187,6 +2187,17 @@
       const AchivkiCloud = (function () {
         let db = null;
         let authUid = null;
+        let authUser = null;
+        function extractAuthUser(u) {
+          if (!u || !u.uid) return null;
+          return {
+            uid: u.uid,
+            isAnonymous: !!u.isAnonymous,
+            email: u.email || '',
+            displayName: u.displayName || '',
+            providerIds: Array.isArray(u.providerData) ? u.providerData.map(p => p && p.providerId).filter(Boolean) : []
+          };
+        }
         let status = 'idle'; // 'idle' | 'loading' | 'ready' | 'offline' | 'error'
         let lastError = null;
         let lastSyncAt = null;
@@ -2339,12 +2350,21 @@
                 if (typeof window.firebase.auth !== 'function') return Promise.resolve();
                 try {
                   const auth = window.firebase.auth();
+                  auth.onAuthStateChanged(u => {
+                    authUser = extractAuthUser(u);
+                    authUid = authUser ? authUser.uid : null;
+                    try { if (typeof render === 'function') render(); } catch (e) {}
+                  });
                   if (auth.currentUser && auth.currentUser.uid) {
-                    authUid = auth.currentUser.uid;
+                    authUser = extractAuthUser(auth.currentUser);
+                    authUid = authUser.uid;
                     return Promise.resolve();
                   }
                   return auth.signInAnonymously().then(cred => {
-                    if (cred && cred.user && cred.user.uid) authUid = cred.user.uid;
+                    if (cred && cred.user && cred.user.uid) {
+                      authUser = extractAuthUser(cred.user);
+                      authUid = authUser.uid;
+                    }
                   }).catch(() => {});
                 } catch (e) { return Promise.resolve(); }
               };
@@ -2389,6 +2409,13 @@
           };
           if (authUid) docData.allowedUids = window.firebase.firestore.FieldValue.arrayUnion(authUid);
           return db.collection('families').doc(norm).set(docData, { merge: true }).then(() => {
+            if (authUid && authUser && !authUser.isAnonymous) {
+              db.collection('users').doc(authUid).set({
+                familyCodes: window.firebase.firestore.FieldValue.arrayUnion(norm),
+                email: authUser.email || '',
+                updatedAt: window.firebase.firestore.FieldValue.serverTimestamp()
+              }, { merge: true }).catch(() => {});
+            }
             lastSyncAt = new Date().toISOString();
             setStatus('ready', null);
             return { ok: true, code: norm, updatedAt: lastSyncAt, payload };
@@ -2583,9 +2610,123 @@
           }).catch(err => ({ ok: false, error: String(err && err.message || err) }));
         }
 
+        function mapAuthError(err) {
+          const code = (err && err.code) || '';
+          if (code === 'auth/email-already-in-use' || code === 'auth/credential-already-in-use') return 'Этот аккаунт уже зарегистрирован. Нажмите «Войти».';
+          if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/invalid-login-credentials') return 'Неверный email или пароль.';
+          if (code === 'auth/user-not-found') return 'Пользователь с такой почтой не найден.';
+          if (code === 'auth/weak-password') return 'Пароль слишком короткий (минимум 6 символов).';
+          if (code === 'auth/invalid-email') return 'Проверьте правильность адреса почты.';
+          if (code === 'auth/popup-closed-by-user') return 'Окно входа закрыто.';
+          if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') return 'Вход через Google заблокирован этим браузером. Используйте почту и пароль или откройте в Chrome/Safari.';
+          if (code === 'auth/operation-not-allowed') return 'Этот способ входа ещё не включён в Firebase Console (Authentication → Sign-in method).';
+          return (err && err.message) || 'Ошибка входа';
+        }
+
+        function saveUserFamilyCode(code) {
+          const norm = normalizeFamilyCode(code);
+          if (!norm || !db || !authUid || !authUser || authUser.isAnonymous) return Promise.resolve({ ok: false });
+          return db.collection('users').doc(authUid).set({
+            familyCodes: window.firebase.firestore.FieldValue.arrayUnion(norm),
+            email: authUser.email || '',
+            updatedAt: window.firebase.firestore.FieldValue.serverTimestamp()
+          }, { merge: true }).then(() => ({ ok: true })).catch(e => ({ ok: false, error: e && e.message }));
+        }
+
+        function loadUserFamilyCodes() {
+          if (!db || !authUid || !authUser || authUser.isAnonymous) return Promise.resolve({ ok: false, codes: [] });
+          return db.collection('users').doc(authUid).get().then(snap => {
+            const d = snap && snap.exists ? snap.data() : null;
+            const codes = (d && Array.isArray(d.familyCodes)) ? d.familyCodes.map(normalizeFamilyCode).filter(Boolean) : [];
+            return { ok: true, codes };
+          }).catch(e => ({ ok: false, codes: [], error: e && e.message }));
+        }
+
+        function signInWithGoogle() {
+          return init().then(() => {
+            if (!window.firebase || typeof window.firebase.auth !== 'function') return { ok: false, error: 'Firebase Auth не загружен' };
+            const auth = window.firebase.auth();
+            const provider = new window.firebase.auth.GoogleAuthProvider();
+            const cur = auth.currentUser;
+            const op = (cur && cur.isAnonymous)
+              ? cur.linkWithPopup(provider).catch(err => {
+                  if (err && (err.code === 'auth/credential-already-in-use' || err.code === 'auth/email-already-in-use')) {
+                    return err.credential ? auth.signInWithCredential(err.credential) : auth.signInWithPopup(provider);
+                  }
+                  throw err;
+                })
+              : auth.signInWithPopup(provider);
+            return op.then(res => {
+              authUser = extractAuthUser(res && res.user);
+              authUid = authUser ? authUser.uid : null;
+              return { ok: true, user: authUser };
+            }).catch(err => ({ ok: false, error: mapAuthError(err), code: err && err.code }));
+          });
+        }
+
+        function registerWithEmail(email, password) {
+          return init().then(() => {
+            if (!window.firebase || typeof window.firebase.auth !== 'function') return { ok: false, error: 'Firebase Auth не загружен' };
+            const auth = window.firebase.auth();
+            const cleanEmail = String(email || '').trim();
+            const cur = auth.currentUser;
+            const cred = window.firebase.auth.EmailAuthProvider.credential(cleanEmail, password);
+            const op = (cur && cur.isAnonymous)
+              ? cur.linkWithCredential(cred)
+              : auth.createUserWithEmailAndPassword(cleanEmail, password);
+            return op.then(res => {
+              authUser = extractAuthUser(res && res.user);
+              authUid = authUser ? authUser.uid : null;
+              return { ok: true, user: authUser };
+            }).catch(err => ({ ok: false, error: mapAuthError(err), code: err && err.code }));
+          });
+        }
+
+        function signInWithEmail(email, password) {
+          return init().then(() => {
+            if (!window.firebase || typeof window.firebase.auth !== 'function') return { ok: false, error: 'Firebase Auth не загружен' };
+            const auth = window.firebase.auth();
+            return auth.signInWithEmailAndPassword(String(email || '').trim(), password).then(res => {
+              authUser = extractAuthUser(res && res.user);
+              authUid = authUser ? authUser.uid : null;
+              return { ok: true, user: authUser };
+            }).catch(err => ({ ok: false, error: mapAuthError(err), code: err && err.code }));
+          });
+        }
+
+        function sendPasswordReset(email) {
+          return init().then(() => {
+            if (!window.firebase || typeof window.firebase.auth !== 'function') return { ok: false, error: 'Firebase Auth не загружен' };
+            return window.firebase.auth().sendPasswordResetEmail(String(email || '').trim())
+              .then(() => ({ ok: true }))
+              .catch(err => ({ ok: false, error: mapAuthError(err) }));
+          });
+        }
+
+        function signOutAccount() {
+          return init().then(() => {
+            if (!window.firebase || typeof window.firebase.auth !== 'function') return { ok: false };
+            const auth = window.firebase.auth();
+            return auth.signOut().then(() => auth.signInAnonymously().catch(() => {})).then(res => {
+              authUser = extractAuthUser(res && res.user);
+              authUid = authUser ? authUser.uid : null;
+              return { ok: true };
+            });
+          });
+        }
+
         return {
           init,
           getStatus: () => status,
+          getAuthUser: () => authUser,
+          getAuthUid: () => authUid,
+          signInWithGoogle,
+          registerWithEmail,
+          signInWithEmail,
+          sendPasswordReset,
+          signOutAccount,
+          saveUserFamilyCode,
+          loadUserFamilyCodes,
           getAuthUid: () => authUid,
           publishCloudInvite,
           redeemCloudInvite,
@@ -4010,7 +4151,8 @@
               <div>
                 <div class="slide-dots">${[0,1,2,3].map(i => `<button type="button" onclick="App.setSlide(${i})" class="slide-dot ${idx===i?'active':''}" aria-label="Слайд ${i+1}"></button>`).join('')}</div>
                 <button type="button" onclick="App.nextSlide()" class="btn btn-setup btn-full">${idx < 3 ? 'Далее →' : 'Начать настройку →'}</button>
-                <div style="text-align:center;margin-top:8px;">
+                <div class="row-between mt-2" style="justify-content:center;gap:14px;flex-wrap:wrap;">
+                  <button type="button" onclick="App.openAccountModal()" class="btn-link" style="font-size:14.5px;text-decoration:underline;text-underline-offset:3px;color:var(--setup-text);">🔐 Войти в аккаунт</button>
                   <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14.5px;text-decoration:underline;text-underline-offset:3px;">У нас уже есть код семьи</button>
                 </div>
               </div>
@@ -4991,6 +5133,11 @@
 
           <div class="col" style="gap:8px;">
             <div class="skill-block-label">Настройки и о методе</div>
+            ${(() => {
+              const au = window.AchivkiCloud && window.AchivkiCloud.getAuthUser ? window.AchivkiCloud.getAuthUser() : null;
+              const isLinked = !!(au && !au.isAnonymous);
+              return `<button type="button" onclick="App.openAccountModal()" class="card row-between" style="text-align:left;${isLinked?'border-color:var(--accent);background:var(--accent-soft);':'border-color:var(--amber);background:var(--amber-soft);'}"><div class="row"><span style="font-size:24px;">${isLinked?'🛡️':'👤'}</span><div><div class="fw-bold">${isLinked?'Аккаунт привязан':'Привязать аккаунт (Google / Почта)'}</div><div class="txt-muted" style="font-size:13px;">${isLinked?escapeHtml(au.email || 'Данные защищены'):'Чтобы не потерять данные при смене телефона'}</div></div></div><span class="badge-pill" style="${isLinked?'background:var(--surface);color:var(--accent-text);':'background:var(--surface);color:var(--amber-text);'}">${isLinked?'Открыть':'Войти'}</span></button>`;
+            })()}
             <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">🔑</span><div><div class="fw-bold">Код семьи</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${escapeHtml(state.familyCode)} · ${getShortSyncInfo().label || 'подключение'}`:'Создать для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Создать'}</span></button>
             <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
             <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">Напоминания, Telegram и тема</span></div><span class="txt-muted fw-extra">→</span></button>
@@ -6301,6 +6448,107 @@ service cloud.firestore {
             <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.logoutProfile(),'🔐 PIN для выхода из профиля')" class="btn btn-rose btn-sm">Выйти</button></div>
           </div></div>`;
         },
+        openAccountModal() {
+          const au = window.AchivkiCloud && window.AchivkiCloud.getAuthUser ? window.AchivkiCloud.getAuthUser() : null;
+          const isLinked = !!(au && !au.isAnonymous);
+          if (isLinked) {
+            document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+              <div class="row-between"><h3 class="h3">🛡️ Ваш аккаунт</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+              <div class="info-flat info-accent"><strong>${escapeHtml(au.email || 'Аккаунт активен')}</strong><div class="mt-2" style="font-size:13.5px;">Ваши семьи привязаны к этому аккаунту. При смене телефона просто войдите в него снова — вся история и жетоны восстановятся.</div></div>
+              <div class="col" style="gap:8px;">
+                <button type="button" onclick="App.restoreAccountFamiliesUI()" class="btn btn-setup btn-sm btn-full">🔄 Восстановить семьи из аккаунта</button>
+                <button type="button" onclick="App.signOutAccountUI()" class="btn btn-soft btn-sm btn-full">Выйти из аккаунта</button>
+              </div>
+            </div></div>`;
+            return;
+          }
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">🔐 Вход и сохранение данных</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="info-flat info-setup" style="font-size:14px;">Привяжите Google или почту, чтобы текущая семья сохранилась за вами навсегда. Или войдите в существующий аккаунт, чтобы восстановить семьи на новом телефоне.</div>
+            <button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / привязать через Google</button>
+            <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>
+            <input id="auth-email-in" type="email" class="input input-sm" placeholder="Электронная почта (любая)" autocomplete="email" />
+            <input id="auth-pass-in" type="password" class="input input-sm" placeholder="Пароль (от 6 символов)" autocomplete="current-password" />
+            <div id="auth-err-box" class="err-msg" style="display:none;"></div>
+            <div class="grid-2">
+              <button type="button" onclick="App.authEmailUI('login')" class="btn btn-setup btn-sm">Войти</button>
+              <button type="button" onclick="App.authEmailUI('register')" class="btn btn-accent btn-sm">Создать</button>
+            </div>
+            <div style="text-align:center;"><button type="button" onclick="App.authResetPassUI()" class="btn-link" style="font-size:13.5px;">Забыли пароль?</button></div>
+          </div></div>`;
+        },
+        async _afterAccountAuth(res) {
+          if (!res || !res.ok) {
+            const box = document.getElementById('auth-err-box');
+            if (box) { box.textContent = (res && res.error) || 'Ошибка входа'; box.style.display = 'block'; }
+            else showToast((res && res.error) || 'Ошибка входа');
+            return;
+          }
+          this.closeModal();
+          if (state.familyCode) {
+            await AchivkiCloud.saveUserFamilyCode(state.familyCode);
+            await pushFamilyToCloud(state.familyCode);
+            showToast('✅ Аккаунт привязан! Ваша семья теперь защищена.');
+            render();
+            return;
+          }
+          await this.restoreAccountFamiliesUI(true);
+        },
+        async authGoogleUI() {
+          const btn = document.getElementById('btn-auth-google');
+          if (btn) { btn.disabled = true; btn.textContent = 'Подключаемся…'; }
+          const res = await AchivkiCloud.signInWithGoogle();
+          if (btn) { btn.disabled = false; btn.textContent = '🔵 Войти / привязать через Google'; }
+          await this._afterAccountAuth(res);
+        },
+        async authEmailUI(mode) {
+          const email = (document.getElementById('auth-email-in')?.value || '').trim();
+          const pass = (document.getElementById('auth-pass-in')?.value || '');
+          const box = document.getElementById('auth-err-box');
+          if (!email || !email.includes('@')) { if (box) { box.textContent = 'Введите корректный email'; box.style.display = 'block'; } return; }
+          if (pass.length < 6) { if (box) { box.textContent = 'Пароль должен быть не короче 6 символов'; box.style.display = 'block'; } return; }
+          if (box) box.style.display = 'none';
+          const res = mode === 'register'
+            ? await AchivkiCloud.registerWithEmail(email, pass)
+            : await AchivkiCloud.signInWithEmail(email, pass);
+          await this._afterAccountAuth(res);
+        },
+        async authResetPassUI() {
+          const email = (document.getElementById('auth-email-in')?.value || '').trim();
+          const box = document.getElementById('auth-err-box');
+          if (!email || !email.includes('@')) { if (box) { box.textContent = 'Сначала введите ваш email выше'; box.style.display = 'block'; } return; }
+          const res = await AchivkiCloud.sendPasswordReset(email);
+          if (res && res.ok) showToast('📧 Письмо для сброса пароля отправлено на ' + email);
+          else if (box) { box.textContent = (res && res.error) || 'Не удалось отправить письмо'; box.style.display = 'block'; }
+        },
+        async restoreAccountFamiliesUI(silentEmpty) {
+          const res = await AchivkiCloud.loadUserFamilyCodes();
+          if (!res || !res.ok || !res.codes || !res.codes.length) {
+            if (!silentEmpty) showToast('В этом аккаунте пока нет сохранённых семей');
+            else showToast('✅ Вход выполнен!');
+            render();
+            return;
+          }
+          const code = res.codes[0];
+          const loaded = await AchivkiCloud.loadFamily(code);
+          if (loaded && loaded.ok && loaded.data) {
+            applyRemotePayload(loaded.data, code, { force: true });
+            state.onboardingDone = true;
+            saveState({ skipCloud: true });
+            if (typeof startCloudLifecycle === 'function') startCloudLifecycle();
+            this.closeModal();
+            render();
+            showToast(`✅ Семья ${code} восстановлена из аккаунта!`);
+          } else {
+            showToast('Не удалось загрузить семью ' + code);
+          }
+        },
+        async signOutAccountUI() {
+          await AchivkiCloud.signOutAccount();
+          this.closeModal();
+          render();
+          showToast('Вы вышли из аккаунта');
+        },
         openCreateInviteModal() {
           const fam = getActiveFamilyV6();
           ensureFamilyAccessV6(fam);
@@ -6422,8 +6670,12 @@ service cloud.firestore {
               </div>
               <h2 class="h2">${isObs ? `Добро пожаловать в семью «${escapeHtml(famName)}»` : 'Как устроены «Ачивки»'}</h2>
               ${isObs
-                ? `<div class="info-flat info-sky">Вы подключены как <strong>наблюдатель</strong>. Доступные дети: <strong>${escapeHtml(childNames)}</strong>.</div><div class="card col" style="gap:8px;"><div class="fw-extra">Что вы сможете делать</div><div class="txt-info txt-muted">Помогать отмечать ежедневные дела и видеть прогресс без риска случайно изменить настройки семьи.</div></div>`
-                : `<div class="info-flat info-setup">Ежедневная рутина приносит жетоны, а заработанные жетоны не сгорают. Все изменения синхронизируются между устройствами родителей.</div><div class="card col" style="gap:8px;"><div class="fw-extra">Семья «${escapeHtml(famName)}»</div><div class="txt-info txt-muted">Дети: <strong>${escapeHtml(childNames)}</strong> · Дел в рутине: <strong>${selTasks.length}</strong></div></div>`}
+                ? `<div class="info-flat info-sky">Вы подключены как <strong>наблюдатель</strong>. Доступные дети: <strong>${escapeHtml(childNames)}</strong>.</div>
+                   <div class="card col" style="gap:8px;"><div class="fw-extra">Что вы сможете делать</div><div class="txt-info txt-muted">Помогать отмечать ежедневные дела и видеть прогресс без риска случайно изменить настройки семьи.</div></div>
+                   <div class="card col" style="gap:6px;"><div class="fw-extra">👨‍👩‍👧 Другие семьи и свой профиль</div><div class="txt-info txt-muted">Нажмите на имя ребёнка вверху слева (<strong>▾</strong>), чтобы переключаться между детьми, <strong>подключиться ещё к одной семье по коду</strong> или <strong>создать свою отдельную семью</strong>.</div></div>`
+                : `<div class="info-flat info-setup">Ежедневная рутина приносит жетоны, а заработанные жетоны не сгорают. Все изменения синхронизируются между устройствами родителей.</div>
+                   <div class="card col" style="gap:8px;"><div class="fw-extra">Семья «${escapeHtml(famName)}»</div><div class="txt-info txt-muted">Дети: <strong>${escapeHtml(childNames)}</strong> · Дел в рутине: <strong>${selTasks.length}</strong></div></div>
+                   <div class="card col" style="gap:6px;"><div class="fw-extra">👨‍👩‍👧 Дети, семьи и приглашения</div><div class="txt-info txt-muted">Нажмите на имя ребёнка вверху слева (<strong>▾</strong>), чтобы <strong>добавить ещё ребёнка</strong>, <strong>подключиться к другой семье по коду</strong> или <strong>создать новую семью</strong>. Пригласить близких (код <strong>INV-XXXXXX</strong>) можно в «Ещё → Управление семьёй и приглашения».</div></div>`}
             </div>
             <div class="sticky-footer"><button type="button" onclick="App.nextJoinOnboardingStep()" class="btn btn-setup btn-full">Далее →</button></div>
           </div>`;
