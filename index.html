@@ -1445,7 +1445,13 @@
         getPendingDayReviewsCount() {
           return Object.values(state.days || {}).filter(d => d && d.childSubmitted && !d.closed && !d.skipped && !d.vacation).length;
         },
-        getPendingCount() { return this.getPendingRewardRequestsCount() + this.getPendingProposalsCount() + this.getPendingDayReviewsCount(); },
+        getPendingCount() {
+          const m = getCurrentMemberV6();
+          if (m && m.role === 'observer') {
+            return canCurrentUser('approveRewards') ? this.getPendingRewardRequestsCount() : 0;
+          }
+          return this.getPendingRewardRequestsCount() + this.getPendingProposalsCount() + this.getPendingDayReviewsCount();
+        },
         submitDayForReview(dateStr) {
           const dStr = dateStr || state.selectedDate || todayStr();
           const day = this.getDayState(dStr);
@@ -1598,6 +1604,7 @@
           return state.days[dStr];
         },
         toggleTask(taskId, status, dateStr) {
+          if (state.role !== 'child' && !canCurrentUser('dailyOps')) { showToast('Нет прав на отметку дел'); return false; }
           const dStr = dateStr || state.selectedDate || todayStr(), day = this.getDayState(dStr);
           if (status && ['done','todo','na'].includes(status)) day.tasks[taskId] = status;
           else { const c = day.tasks[taskId] || 'todo'; day.tasks[taskId] = c === 'todo' ? 'done' : c === 'done' ? 'na' : 'todo'; }
@@ -1703,6 +1710,7 @@
           return true;
         },
         reopenTodayDay(dateStr) {
+          if (state.role !== 'child' && !canCurrentUser('dailyOps')) { showToast('Нет прав на исправление текущего дня'); return false; }
           const dStr = dateStr || todayStr();
           if (dStr !== todayStr()) { showToast('Пересмотреть можно только текущий день'); return false; }
           const day = state.days[dStr];
@@ -2129,7 +2137,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.0.0';
+      const APP_BUILD = '6.0.1';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -3287,9 +3295,15 @@
           next.moreSection = 'menu';
         }
 
+        // Сохраняем локальный контейнер v6 (список семей, роли, инвайты, каталог, настройки уведомлений)
+        if (state.v6 && typeof state.v6 === 'object') {
+          next.v6 = cloneObj(state.v6);
+        }
         applyingRemote = true;
         try {
           state = next;
+          migrateStateToV6();
+          syncActiveToV6();
           resetLocalObserved();
           saveState({ skipCloud: true });
           applyTheme();
@@ -4641,18 +4655,18 @@
             <div class="col" style="gap:12px;">
               <div class="card row-between">
                 <div><div class="fw-extra">🔥 Бонус за неделю без пропусков</div><div class="txt-muted" style="font-size:13px;">По умолчанию: +3 🪙</div></div>
-                <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{weekBonusTokens:Math.max(0,(state.rules.weekBonusTokens||3)-1)}})" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">+${r.weekBonusTokens??3} 🪙</span><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{weekBonusTokens:Math.min(20,(state.rules.weekBonusTokens||3)+1)}})" class="icon-btn" style="width:34px;height:34px;">+</button></div>
+                <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="App.adjEconomyRule('weekBonusTokens',-1,0,20)" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">+${r.weekBonusTokens??3} 🪙</span><button type="button" ${canEdit?'':'disabled'} onclick="App.adjEconomyRule('weekBonusTokens',1,0,20)" class="icon-btn" style="width:34px;height:34px;">+</button></div>
               </div>
               <div class="card row-between">
                 <div><div class="fw-extra">🧊 Стоимость заморозки серии</div><div class="txt-muted" style="font-size:13px;">По умолчанию: 3 🪙</div></div>
-                <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{freezeCost:Math.max(1,(state.rules.freezeCost||3)-1)}})" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">${r.freezeCost??3} 🪙</span><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{freezeCost:Math.min(15,(state.rules.freezeCost||3)+1)}})" class="icon-btn" style="width:34px;height:34px;">+</button></div>
+                <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="App.adjEconomyRule('freezeCost',-1,1,15)" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">${r.freezeCost??3} 🪙</span><button type="button" ${canEdit?'':'disabled'} onclick="App.adjEconomyRule('freezeCost',1,1,15)" class="icon-btn" style="width:34px;height:34px;">+</button></div>
               </div>
               <div class="card col" style="gap:8px;">
                 <div class="row-between"><div class="fw-extra">🏅 Медалька месяца</div><span class="badge-pill">Порог: ${r.monthThresholdPct||80}%</span></div>
                 <div class="txt-info txt-muted">Награда: <strong>${escapeHtml(formatMonthMedalBonus())}</strong></div>
                 <div class="row-between">
                   <span class="txt-info">Порог успешных дней</span>
-                  <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{monthThresholdPct:Math.max(50,(state.rules.monthThresholdPct||80)-5)}})" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:46px;text-align:center;">${r.monthThresholdPct||80}%</span><button type="button" ${canEdit?'':'disabled'} onclick="AchivkiAPI.updateSettings({rules:{monthThresholdPct:Math.min(100,(state.rules.monthThresholdPct||80)+5)}})" class="icon-btn" style="width:34px;height:34px;">+</button></div>
+                  <div class="row"><button type="button" ${canEdit?'':'disabled'} onclick="App.adjEconomyRule('monthThresholdPct',-5,50,100)" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:46px;text-align:center;">${r.monthThresholdPct||80}%</span><button type="button" ${canEdit?'':'disabled'} onclick="App.adjEconomyRule('monthThresholdPct',5,50,100)" class="icon-btn" style="width:34px;height:34px;">+</button></div>
                 </div>
               </div>
             </div>`;
@@ -4697,7 +4711,7 @@
               <div class="card col" style="gap:8px;">
                 <div class="fw-extra txt-muted" style="font-size:13px;">Опасная зона (только родители)</div>
                 <div class="grid-2">
-                  <button type="button" onclick="AchivkiAPI.requestDeletion('child', state.v6.activeChildId)" class="btn btn-soft btn-xs">Удалить ребёнка</button>
+                  <button type="button" onclick="AchivkiAPI.requestDeletion('child', '${escapeHtml(state.v6.activeChildId)}')" class="btn btn-soft btn-xs">Удалить ребёнка</button>
                   <button type="button" onclick="AchivkiAPI.requestDeletion('family', '${fam.id}')" class="btn btn-rose btn-xs">Удалить семью</button>
                 </div>
               </div>
@@ -5461,6 +5475,7 @@
         editC2() { window._achivkiEditBackup = JSON.stringify({ tasks: state.tasks, rewards: state.rewards, consequences: state.consequences, rules: state.rules, routineContract: state.routineContract, skillContract: state.skillContract }); state.activeTab = 'edit_c2'; state.step = 's2_skill'; state.drafts.cameFromSignBanner = false; saveState({ skipCloud: true }); render(); },
         shiftDate(d) { state.selectedDate = shiftDateStr(state.selectedDate||todayStr(), d); saveState({ skipCloud: true }); render(); },
         toggleSkillToday(dStr) {
+          if (state.role !== 'child' && !canCurrentUser('dailyOps')) { showToast('Нет прав на отметку навыка'); return; }
           const d = AchivkiAPI.getDayState(dStr);
           d.skillDone = !d.skillDone;
           if (d.skillDone) playGentleChime();
@@ -6164,6 +6179,13 @@ service cloud.firestore {
           if (!m) return;
           const cur = (m.perms || defaultObserverPerms())[permKey];
           AchivkiAPI.updateObserverAccess(memberId, { perms: { [permKey]: !cur } });
+        },
+        adjEconomyRule(key, delta, minV, maxV) {
+          if (!canCurrentUser('manageFamily')) { showToast('Доступно только родителям'); return; }
+          const defs = { weekBonusTokens: 3, freezeCost: 3, monthThresholdPct: 80 };
+          const cur = (state.rules && state.rules[key] != null) ? Number(state.rules[key]) : (defs[key] ?? 0);
+          const next = Math.max(minV, Math.min(maxV, cur + delta));
+          AchivkiAPI.updateSettings({ rules: { [key]: next } });
         },
         setCatalogTab(tab) { state.drafts.catalogTab = tab; saveState({ skipCloud: true }); render(); },
         toggleFamilyNotif(familyId) { setFamilyNotifEnabled(familyId, !isFamilyNotifEnabled(familyId)); },
