@@ -1878,6 +1878,9 @@
           };
           fam.invites[code] = inv;
           saveState({ fast: true }); render();
+          if (state.familyCode && window.AchivkiCloud && typeof window.AchivkiCloud.publishCloudInvite === 'function') {
+            window.AchivkiCloud.publishCloudInvite(inv, state.familyCode).catch(() => {});
+          }
           return inv;
         },
         redeemInviteCode(rawCode, { memberName = '', memberId = null, startOnboarding = false } = {}) {
@@ -2139,7 +2142,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.0.2';
+      const APP_BUILD = '6.1.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2154,6 +2157,7 @@
       const FIREBASE_SDK_VER = '10.14.1';
       const FIREBASE_APP_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}/firebase-app-compat.js`;
       const FIREBASE_FS_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}/firebase-firestore-compat.js`;
+      const FIREBASE_AUTH_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}/firebase-auth-compat.js`;
       const CLIENT_ID_KEY = 'achivki_client_id_v1';
       const DIRTY_KEY = 'achivki_cloud_dirty_v1';
       const MEDIA_DIRTY_KEY = 'achivki_media_dirty_v1';
@@ -2182,6 +2186,7 @@
 
       const AchivkiCloud = (function () {
         let db = null;
+        let authUid = null;
         let status = 'idle'; // 'idle' | 'loading' | 'ready' | 'offline' | 'error'
         let lastError = null;
         let lastSyncAt = null;
@@ -2314,6 +2319,7 @@
           setStatus('loading', null);
           initPromise = loadScript(FIREBASE_APP_URL, 15000)
             .then(() => loadScript(FIREBASE_FS_URL, 15000))
+            .then(() => loadScript(FIREBASE_AUTH_URL, 15000).catch(() => {}))
             .then(() => {
               if (!window.firebase || typeof window.firebase.initializeApp !== 'function' || typeof window.firebase.firestore !== 'function') {
                 throw new Error('firebase_global_missing');
@@ -2328,8 +2334,24 @@
               } catch (e1) {
                 try { db.settings({ experimentalAutoDetectLongPolling: true }); } catch (e2) {}
               }
-              setStatus('ready', null);
-              return { ok: true, status };
+              // Тихая анонимная авторизация устройства (для защиты белого списка allowedUids)
+              const ensureAuth = () => {
+                if (typeof window.firebase.auth !== 'function') return Promise.resolve();
+                try {
+                  const auth = window.firebase.auth();
+                  if (auth.currentUser && auth.currentUser.uid) {
+                    authUid = auth.currentUser.uid;
+                    return Promise.resolve();
+                  }
+                  return auth.signInAnonymously().then(cred => {
+                    if (cred && cred.user && cred.user.uid) authUid = cred.user.uid;
+                  }).catch(() => {});
+                } catch (e) { return Promise.resolve(); }
+              };
+              return ensureAuth().then(() => {
+                setStatus('ready', null);
+                return { ok: true, status, authUid };
+              });
             })
             .catch(err => {
               const msg = err && err.message ? err.message : String(err);
@@ -2359,12 +2381,14 @@
           } catch (e) {
             return Promise.resolve({ ok: false, error: 'serialize_failed' });
           }
-          return db.collection('families').doc(norm).set({
+          const docData = {
             state: payload,
             updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
             updatedBy: getClientId(),
             schemaVersion: 2
-          }).then(() => {
+          };
+          if (authUid) docData.allowedUids = window.firebase.firestore.FieldValue.arrayUnion(authUid);
+          return db.collection('families').doc(norm).set(docData, { merge: true }).then(() => {
             lastSyncAt = new Date().toISOString();
             setStatus('ready', null);
             return { ok: true, code: norm, updatedAt: lastSyncAt, payload };
@@ -2389,12 +2413,16 @@
               if (utf8Bytes(JSON.stringify(payload)) > MAX_DOC_BYTES) {
                 throw new Error('payload_too_large');
               }
-              tx.set(docRef, {
+              const existingUids = (remoteData && Array.isArray(remoteData.allowedUids)) ? remoteData.allowedUids.slice() : [];
+              if (authUid && !existingUids.includes(authUid)) existingUids.push(authUid);
+              const txDoc = {
                 state: payload,
                 updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
                 updatedBy: getClientId(),
                 schemaVersion: 2
-              });
+              };
+              if (existingUids.length) txDoc.allowedUids = existingUids;
+              tx.set(docRef, txDoc, { merge: true });
               return { merged: txRes.merged, hadRemote: !!remoteState, remoteInlineSelfies: txRes.remoteInlineSelfies || {} };
             });
           }).then(res => {
@@ -2504,9 +2532,63 @@
           });
         }
 
+        function publishCloudInvite(inv, familyCode) {
+          const normFam = normalizeFamilyCode(familyCode);
+          const invCode = String((inv && inv.code) || '').trim().toUpperCase();
+          if (!normFam || !/^INV-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_invite' });
+          return init().then(ir => {
+            if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
+            return db.collection('invites').doc(invCode).set({
+              code: invCode,
+              familyCode: normFam,
+              role: inv.role === 'parent' ? 'parent' : 'observer',
+              childScope: inv.childScope || 'all',
+              perms: inv.perms || defaultObserverPerms(),
+              createdAt: Number(inv.createdAt) || Date.now(),
+              expiresAt: Number(inv.expiresAt) || (Date.now() + INVITE_TTL_MS),
+              used: false,
+              createdByUid: authUid || getClientId()
+            }).then(() => ({ ok: true, code: invCode })).catch(err => ({ ok: false, error: String(err && err.message || err) }));
+          });
+        }
+
+        function redeemCloudInvite(rawInvCode) {
+          const invCode = String(rawInvCode || '').trim().toUpperCase();
+          if (!/^INV-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_code' });
+          return init().then(ir => {
+            if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
+            const invRef = db.collection('invites').doc(invCode);
+            return invRef.get({ source: 'server' }).catch(() => invRef.get()).then(snap => {
+              if (!snap || !snap.exists) return { ok: false, error: 'not_found' };
+              const inv = snap.data();
+              if (!inv || !inv.familyCode) return { ok: false, error: 'invalid_invite' };
+              if (inv.used) return { ok: false, error: 'already_used' };
+              if (Date.now() >= Number(inv.expiresAt || 0)) return { ok: false, error: 'expired' };
+              const famCode = normalizeFamilyCode(inv.familyCode);
+              const uid = authUid || getClientId();
+              // Добавляем UID устройства в allowedUids семьи, предъявив joinInviteCode для правил Firestore
+              const famRef = db.collection('families').doc(famCode);
+              const updateFam = authUid
+                ? famRef.update({
+                    allowedUids: window.firebase.firestore.FieldValue.arrayUnion(authUid),
+                    joinInviteCode: invCode
+                  }).catch(() => {})
+                : Promise.resolve();
+              return updateFam.then(() => invRef.update({
+                used: true,
+                usedByUid: uid,
+                usedAt: Date.now()
+              }).catch(() => {})).then(() => ({ ok: true, invite: inv, familyCode: famCode }));
+            });
+          }).catch(err => ({ ok: false, error: String(err && err.message || err) }));
+        }
+
         return {
           init,
           getStatus: () => status,
+          getAuthUid: () => authUid,
+          publishCloudInvite,
+          redeemCloudInvite,
           getLastError: () => lastError,
           getLastSyncAt: () => lastSyncAt,
           getClientId,
@@ -5374,9 +5456,52 @@
           const raw = inp ? inp.value : '';
           const upperRaw = String(raw || '').trim().toUpperCase();
           if (/^INV-[A-Z0-9]{6}$/.test(upperRaw)) {
-            const res = AchivkiAPI.redeemInviteCode(upperRaw, { startOnboarding: true });
-            if (res && res.ok) { closeModal(); playGentleChime(); showToast(`🟢 Приглашение ${upperRaw} активировано!`); }
-            else if (errEl) errEl.textContent = (res && res.error) || 'Не удалось применить код';
+            const localRes = AchivkiAPI.redeemInviteCode(upperRaw, { startOnboarding: true });
+            if (localRes && localRes.ok) {
+              closeModal(); playGentleChime(); showToast(`🟢 Приглашение ${upperRaw} активировано!`);
+              return;
+            }
+            if (errEl) errEl.textContent = '';
+            cloudBusy = true;
+            if (btn) { btn.disabled = true; btn.textContent = 'Проверяем приглашение…'; }
+            AchivkiCloud.redeemCloudInvite(upperRaw).then(cRes => {
+              if (!cRes || !cRes.ok) {
+                cloudBusy = false;
+                if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+                const errMap = { not_found: 'Код приглашения не найден', already_used: 'Этот код уже использован', expired: 'Срок действия кода (24 ч) истёк' };
+                if (errEl) errEl.textContent = errMap[cRes && cRes.error] || (localRes && localRes.error) || 'Не удалось применить код';
+                return;
+              }
+              return AchivkiAPI.joinFamilyByCode(cRes.familyCode, { navigateHome: false }).then(jRes => {
+                cloudBusy = false;
+                if (jRes && jRes.ok && jRes.exists) {
+                  const fam = getActiveFamilyV6();
+                  ensureFamilyAccessV6(fam);
+                  const uid = AchivkiCloud.getAuthUid() || AchivkiCloud.getClientId();
+                  fam.members[uid] = {
+                    id: uid,
+                    name: cRes.invite.role === 'parent' ? 'Второй родитель' : 'Наблюдатель',
+                    role: cRes.invite.role === 'parent' ? 'parent' : 'observer',
+                    childScope: cRes.invite.childScope || 'all',
+                    perms: cRes.invite.perms || defaultObserverPerms(),
+                    revoked: false,
+                    joinedAt: Date.now()
+                  };
+                  fam.localMemberId = uid;
+                  closeModal();
+                  playGentleChime();
+                  startJoinOnboardingV6(fam.members[uid].role, fam.id);
+                  showToast(`🟢 Приглашение ${upperRaw} активировано!`);
+                } else {
+                  if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+                  if (errEl) errEl.textContent = (jRes && jRes.message) || 'Не удалось загрузить семью';
+                }
+              });
+            }).catch(() => {
+              cloudBusy = false;
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+              if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
+            });
             return;
           }
           const norm = AchivkiCloud.normalizeFamilyCode(raw);
@@ -5632,10 +5757,29 @@
 service cloud.firestore {
   match /databases/{database}/documents {
     match /families/{code} {
-      allow read, write: if code.matches('^ACH-[A-Z0-9]{6}$');
+      allow create: if request.auth != null && code.matches('^ACH-[A-Z0-9]{6}$');
+      allow read: if request.auth != null && (
+        !('allowedUids' in resource.data) ||
+        request.auth.uid in resource.data.allowedUids
+      );
+      allow update: if request.auth != null && (
+        !('allowedUids' in resource.data) ||
+        request.auth.uid in resource.data.allowedUids ||
+        (
+          request.resource.data.joinInviteCode is string &&
+          exists(/databases/$(database)/documents/invites/$(request.resource.data.joinInviteCode)) &&
+          get(/databases/$(database)/documents/invites/$(request.resource.data.joinInviteCode)).data.familyCode == code &&
+          get(/databases/$(database)/documents/invites/$(request.resource.data.joinInviteCode)).data.used == false &&
+          request.auth.uid in request.resource.data.allowedUids
+        )
+      );
       match /media/{docId} {
-        allow read, write: if docId in ['routine_selfie', 'skill_selfie'];
+        allow read, write: if request.auth != null && docId in ['routine_selfie', 'skill_selfie'];
       }
+    }
+    match /invites/{invCode} {
+      allow get, create: if request.auth != null && invCode.matches('^INV-[A-Z0-9]{6}$');
+      allow update: if request.auth != null && resource.data.used == false && request.resource.data.used == true;
     }
   }
 }`;
