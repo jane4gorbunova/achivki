@@ -653,7 +653,7 @@
         const now = new Date();
         return {
           onboardingDone: false, quickStartMode: false, role: 'parent',
-          familyCode: '', lastCloudSyncAt: null,
+          familyCode: '', familyName: '', familyNameUpdatedAt: 0, lastCloudSyncAt: null,
           parentPin: { enabled: false, code: '', secretQuestion: SECRET_QUESTIONS[0], secretAnswer: '' },
           rewardRequests: [], proposals: [],
           step: 'intro', introSlide: 0, activeTab: 'today', moreSection: 'menu',
@@ -666,7 +666,7 @@
           rules: { weekBonusTokens: 3, monthRewardMode: 'tokens', monthBonusTokens: 10, monthSpecialReward: 'Большой семейный праздник', monthThresholdPct: 80, freezeCost: 3 },
           routineContract: { skipped: false, signed: false, signedAt: null, selfieData: null, hasSelfie: false, selfieHash: '', selfieUpdatedAt: 0, parentSigText: '', childSigText: '' },
           skillContract: { skipped: false, skillEnabled: true, skillId: 'sk_sleep', customSkillTitle: '', targetDays: 7, customRewardTitle: '', completedDays: 0, signed: false, signedAt: null, selfieData: null, hasSelfie: false, selfieHash: '', selfieUpdatedAt: 0, parentSigText: '', childSigText: '' },
-          _syncMeta: { profileAt: 0, pinAt: 0, themeAt: 0, remindersAt: 0, rulesAt: 0, routineContractAt: 0, skillContractAt: 0, completedDaysAt: 0, vacationAt: 0, tasksAt: 0, rewardsAt: 0, consequencesAt: 0, economyAt: 0, goalAt: 0 },
+          _syncMeta: { familyNameAt: 0, profileAt: 0, pinAt: 0, themeAt: 0, remindersAt: 0, rulesAt: 0, routineContractAt: 0, skillContractAt: 0, completedDaysAt: 0, vacationAt: 0, tasksAt: 0, rewardsAt: 0, consequencesAt: 0, economyAt: 0, goalAt: 0 },
           startingTokens: 0, tokens: 0, streak: 0, freezesOwned: 0, goalRewardId: 'r_cinema',
           vacation: { active: false, startedAt: null, note: '' },
           days: {}, history: [], deletedHistoryIds: [], deletedTaskIds: [], claimedMedals: {},
@@ -742,7 +742,7 @@
         'rewardRequests', 'proposals'
       ];
       const FAMILY_SCOPED_KEYS = [
-        'familyCode', 'lastCloudSyncAt', 'rules', 'vacation',
+        'familyCode', 'familyName', 'familyNameUpdatedAt', 'lastCloudSyncAt', 'rules', 'vacation',
         'rewards', 'consequences', 'parentPin', 'theme', 'reminders', 'notifSettings'
       ];
       const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -858,6 +858,7 @@
             const famId = 'fam_default';
             const childId = 'ch_default';
             const famName = (state.familyName || '').trim() || 'Наша семья';
+            const famNameAt = Number(state.familyNameUpdatedAt) || 0;
             state.v6 = {
               schemaVersion: 6,
               deviceMode: 'parent',
@@ -869,6 +870,7 @@
                 [famId]: {
                   id: famId,
                   name: famName,
+                  nameUpdatedAt: famNameAt,
                   ...extractFamilySnapshot(state),
                   childOrder: [childId],
                   children: {
@@ -915,6 +917,10 @@
         const fam = state.v6.families[state.v6.activeFamilyId];
         if (!fam) return;
         FAMILY_SCOPED_KEYS.forEach(k => { if (state[k] !== undefined) fam[k] = cloneObj(state[k]); });
+        if (typeof state.familyName === 'string' && state.familyName.trim()) {
+          fam.name = state.familyName.trim();
+        }
+        fam.nameUpdatedAt = Math.max(Number(fam.nameUpdatedAt) || 0, Number(state.familyNameUpdatedAt) || 0);
         const ch = fam.children && fam.children[state.v6.activeChildId];
         if (ch) {
           CHILD_SCOPED_KEYS.forEach(k => { if (state[k] !== undefined) ch[k] = cloneObj(state[k]); });
@@ -2142,7 +2148,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.2.0';
+      const APP_BUILD = '6.3.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2401,8 +2407,13 @@
           } catch (e) {
             return Promise.resolve({ ok: false, error: 'serialize_failed' });
           }
+          const famMeta = getActiveFamilyV6();
+          const famDisplayName = ((payload && payload.familyName) || (famMeta && famMeta.name) || '').trim();
+          const famNameTs = Math.max(Number(payload && payload.familyNameUpdatedAt) || 0, Number(famMeta && famMeta.nameUpdatedAt) || 0);
           const docData = {
             state: payload,
+            name: famDisplayName,
+            nameUpdatedAt: famNameTs,
             updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
             updatedBy: getClientId(),
             schemaVersion: 2
@@ -2442,8 +2453,20 @@
               }
               const existingUids = (remoteData && Array.isArray(remoteData.allowedUids)) ? remoteData.allowedUids.slice() : [];
               if (authUid && !existingUids.includes(authUid)) existingUids.push(authUid);
+              const famMetaTx = getActiveFamilyV6();
+              const remoteNameTs = Number(remoteData && remoteData.nameUpdatedAt) || Number(remoteState && remoteState.familyNameUpdatedAt) || 0;
+              const localNameTs = Math.max(Number(payload && payload.familyNameUpdatedAt) || 0, Number(famMetaTx && famMetaTx.nameUpdatedAt) || 0);
+              const useRemoteName = !!(remoteData && remoteData.name && remoteNameTs > localNameTs);
+              const finalName = useRemoteName ? String(remoteData.name).trim() : ((payload && payload.familyName) || (famMetaTx && famMetaTx.name) || '').trim();
+              const finalNameTs = useRemoteName ? remoteNameTs : localNameTs;
+              if (payload) {
+                if (finalName) payload.familyName = finalName;
+                payload.familyNameUpdatedAt = finalNameTs;
+              }
               const txDoc = {
                 state: payload,
+                name: finalName,
+                nameUpdatedAt: finalNameTs,
                 updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
                 updatedBy: getClientId(),
                 schemaVersion: 2
@@ -5067,6 +5090,27 @@
           return `
             <button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
             <div class="row-between mb-3"><h2 class="h2">🔑 Код семьи</h2><span class="badge-pill" style="font-size:12px;">Версия ${APP_BUILD}</span></div>
+            <div class="card col mb-4" style="gap:10px;">
+              <div class="h3">✏️ Название семьи и имена детей</div>
+              <div class="col" style="gap:6px;">
+                <label class="txt-muted fw-bold" style="font-size:13px;">Название семьи</label>
+                <div class="row" style="gap:8px;">
+                  <input id="fam-rename-in" type="text" class="input input-sm" value="${escapeHtml((getActiveFamilyV6() && getActiveFamilyV6().name) || state.familyName || '')}" placeholder="Например: Семья Горбуновых" />
+                  <button type="button" onclick="App.renameFamily(document.getElementById('fam-rename-in')?.value)" class="btn btn-setup btn-sm" style="flex-shrink:0;">Сохранить</button>
+                </div>
+              </div>
+              <div class="col" style="gap:8px;margin-top:4px;">
+                <div class="txt-muted fw-bold" style="font-size:13px;">Дети в семье (жетоны, серии и история сохраняются)</div>
+                ${((getActiveFamilyV6() && getActiveFamilyV6().childOrder) || []).map(cid => {
+                  const ch = (getActiveFamilyV6().children || {})[cid];
+                  const cname = (ch && ch.profile && ch.profile.childName) || 'Ребёнок';
+                  return `<div class="row" style="gap:8px;">
+                    <input id="child-rename-${escapeHtml(cid)}" type="text" class="input input-sm" value="${escapeHtml(cname)}" placeholder="Имя ребёнка" />
+                    <button type="button" onclick="App.renameChildProfile('${escapeHtml(cid)}', document.getElementById('child-rename-${escapeHtml(cid)}')?.value)" class="btn btn-soft btn-sm" style="flex-shrink:0;">OK</button>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
             ${code ? `
               <div class="card col mb-4" style="text-align:center;border-color:var(--setup);background:var(--setup-soft);">
                 <div class="txt-muted fw-bold" style="font-size:13.5px;">Ваш код для других устройств</div>
@@ -6548,6 +6592,45 @@ service cloud.firestore {
           this.closeModal();
           render();
           showToast('Вы вышли из аккаунта');
+        },
+        renameFamily(newName) {
+          const clean = String(newName || '').trim();
+          if (!clean) { showToast('Введите название семьи'); return false; }
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          const now = Date.now();
+          fam.name = clean;
+          fam.nameUpdatedAt = now;
+          state.familyName = clean;
+          state.familyNameUpdatedAt = now;
+          if (!state._syncMeta) state._syncMeta = {};
+          state._syncMeta.familyNameAt = now;
+          saveState({ fast: true });
+          render();
+          showToast(`✏️ Название семьи: «${clean}»`);
+          return true;
+        },
+        renameChildProfile(childId, newName) {
+          const clean = String(newName || '').trim();
+          if (!clean) { showToast('Введите имя ребёнка'); return false; }
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          const ch = fam && fam.children && fam.children[childId];
+          if (!ch) return false;
+          const now = Date.now();
+          if (!ch.profile) ch.profile = {};
+          ch.profile.childName = clean;
+          if (!ch._syncMeta) ch._syncMeta = {};
+          ch._syncMeta.profileAt = now;
+          if (state.v6 && state.v6.activeChildId === childId) {
+            state.profile.childName = clean;
+            if (!state._syncMeta) state._syncMeta = {};
+            state._syncMeta.profileAt = now;
+          }
+          saveState({ fast: true });
+          render();
+          showToast(`✏️ Имя обновлено: ${clean}`);
+          return true;
         },
         openCreateInviteModal() {
           const fam = getActiveFamilyV6();
