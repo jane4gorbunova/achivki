@@ -2148,7 +2148,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.3.0';
+      const APP_BUILD = '6.3.1';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2356,22 +2356,33 @@
                 if (typeof window.firebase.auth !== 'function') return Promise.resolve();
                 try {
                   const auth = window.firebase.auth();
-                  auth.onAuthStateChanged(u => {
-                    authUser = extractAuthUser(u);
-                    authUid = authUser ? authUser.uid : null;
-                    try { if (typeof render === 'function') render(); } catch (e) {}
-                  });
-                  if (auth.currentUser && auth.currentUser.uid) {
-                    authUser = extractAuthUser(auth.currentUser);
-                    authUid = authUser.uid;
-                    return Promise.resolve();
+                  if (window.firebase.auth.Auth && window.firebase.auth.Auth.Persistence && typeof auth.setPersistence === 'function') {
+                    auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
                   }
-                  return auth.signInAnonymously().then(cred => {
-                    if (cred && cred.user && cred.user.uid) {
-                      authUser = extractAuthUser(cred.user);
-                      authUid = authUser.uid;
-                    }
-                  }).catch(() => {});
+                  return new Promise(resolve => {
+                    let settled = false;
+                    const done = () => { if (!settled) { settled = true; resolve(); } };
+                    const timer = setTimeout(done, 1800);
+                    auth.onAuthStateChanged(u => {
+                      authUser = extractAuthUser(u);
+                      authUid = authUser ? authUser.uid : null;
+                      try { if (typeof render === 'function') render(); } catch (e) {}
+                      if (u && u.uid) {
+                        clearTimeout(timer);
+                        done();
+                      } else if (!settled) {
+                        auth.signInAnonymously().then(cred => {
+                          if (cred && cred.user && cred.user.uid) {
+                            authUser = extractAuthUser(cred.user);
+                            authUid = authUser.uid;
+                          }
+                        }).catch(() => {}).finally(() => {
+                          clearTimeout(timer);
+                          done();
+                        });
+                      }
+                    });
+                  });
                 } catch (e) { return Promise.resolve(); }
               };
               return ensureAuth().then(() => {
@@ -5157,6 +5168,26 @@
         const childNamesList = (fam.childOrder || []).map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок').join(', ');
 
         return `<h2 class="h2 mb-3">Ещё (${isObserver ? 'Наблюдатель' : 'Родитель'})</h2>
+          <div class="card col mb-3" style="gap:8px;">
+            <div class="row-between">
+              <div class="h3">✏️ Семья и дети</div>
+              <button type="button" onclick="App.setMore('family')" class="btn-link" style="font-size:13px;padding:0;color:var(--setup-text);">Код и облако →</button>
+            </div>
+            <div class="row" style="gap:8px;">
+              <input id="quick-fam-rename-in" type="text" class="input input-sm" value="${escapeHtml(famName)}" placeholder="Название семьи" />
+              <button type="button" onclick="App.renameFamily(document.getElementById('quick-fam-rename-in')?.value)" class="btn btn-setup btn-sm" style="flex-shrink:0;">OK</button>
+            </div>
+            <div class="col" style="gap:6px;">
+              ${((fam && fam.childOrder) || []).map(cid => {
+                const ch = (fam.children || {})[cid];
+                const cname = (ch && ch.profile && ch.profile.childName) || 'Ребёнок';
+                return `<div class="row" style="gap:8px;">
+                  <input id="quick-child-rename-${escapeHtml(cid)}" type="text" class="input input-sm" value="${escapeHtml(cname)}" placeholder="Имя ребёнка" />
+                  <button type="button" onclick="App.renameChildProfile('${escapeHtml(cid)}', document.getElementById('quick-child-rename-${escapeHtml(cid)}')?.value)" class="btn btn-soft btn-sm" style="flex-shrink:0;">OK</button>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>
         <div class="col" style="gap:16px;">
           <div class="col" style="gap:8px;">
             <div class="skill-block-label">Для ${escapeHtml(childName)}</div>
@@ -6500,7 +6531,7 @@ service cloud.firestore {
               <div class="row-between"><h3 class="h3">🛡️ Ваш аккаунт</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
               <div class="info-flat info-accent"><strong>${escapeHtml(au.email || 'Аккаунт активен')}</strong><div class="mt-2" style="font-size:13.5px;">Ваши семьи привязаны к этому аккаунту. При смене телефона просто войдите в него снова — вся история и жетоны восстановятся.</div></div>
               <div class="col" style="gap:8px;">
-                <button type="button" onclick="App.restoreAccountFamiliesUI()" class="btn btn-setup btn-sm btn-full">🔄 Восстановить семьи из аккаунта</button>
+                <button type="button" id="btn-restore-fams" onclick="App.restoreAccountFamiliesUI()" class="btn btn-setup btn-sm btn-full">🔄 Подтянуть семьи из аккаунта сейчас</button>
                 <button type="button" onclick="App.signOutAccountUI()" class="btn btn-soft btn-sm btn-full">Выйти из аккаунта</button>
               </div>
             </div></div>`;
