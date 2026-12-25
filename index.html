@@ -960,6 +960,74 @@
         return true;
       }
 
+      function mergeCloudFamilyIntoCabinet(remotePayload, code, memberOverride) {
+        if (!remotePayload || typeof remotePayload !== 'object') return null;
+        migrateStateToV6();
+        syncActiveToV6();
+        const v6 = state.v6;
+        const normCode = (window.AchivkiCloud && AchivkiCloud.normalizeFamilyCode) ? AchivkiCloud.normalizeFamilyCode(code) : String(code || '').trim().toUpperCase();
+        // Find existing family by familyCode
+        let targetFid = Object.keys(v6.families).find(fid => {
+          const f = v6.families[fid];
+          return f && f.familyCode && normCode && String(f.familyCode).toUpperCase() === normCode;
+        });
+        let srcFam = null;
+        if (remotePayload.v6 && remotePayload.v6.families) {
+          const rFams = remotePayload.v6.families;
+          srcFam = rFams[remotePayload.v6.activeFamilyId] || Object.values(rFams)[0] || null;
+        }
+        if (srcFam) {
+          srcFam = cloneObj(srcFam);
+        } else {
+          const chId = 'ch_' + (normCode || Date.now());
+          srcFam = {
+            id: targetFid || ('fam_' + (normCode || Date.now())),
+            name: (remotePayload.familyName || '').trim() || 'Семья',
+            nameUpdatedAt: Number(remotePayload.familyNameUpdatedAt) || 0,
+            ...extractFamilySnapshot(remotePayload),
+            childOrder: [chId],
+            children: { [chId]: { id: chId, ...extractChildSnapshot(remotePayload) } }
+          };
+        }
+        if (!targetFid) {
+          targetFid = 'fam_' + (normCode || Date.now());
+          if (v6.families[targetFid]) targetFid = targetFid + '_' + Math.floor(Math.random() * 1000);
+        }
+        srcFam.id = targetFid;
+        if (normCode) srcFam.familyCode = normCode;
+        if (remotePayload.familyName && !srcFam.name) srcFam.name = String(remotePayload.familyName).trim();
+        ensureFamilyAccessV6(srcFam);
+        ensureFamilyCatalogV6(srcFam);
+        if (memberOverride && memberOverride.id) {
+          srcFam.members[memberOverride.id] = {
+            ...(srcFam.members[memberOverride.id] || {}),
+            ...memberOverride
+          };
+          srcFam.localMemberId = memberOverride.id;
+        } else {
+          const myUid = (window.AchivkiCloud && AchivkiCloud.getAuthUid && AchivkiCloud.getAuthUid()) || getLocalClientIdSafe();
+          if (srcFam.members[myUid]) srcFam.localMemberId = myUid;
+        }
+        v6.families[targetFid] = srcFam;
+        if (!v6.familyOrder.includes(targetFid)) v6.familyOrder.push(targetFid);
+        if (v6.familyNotifEnabled[targetFid] === undefined) v6.familyNotifEnabled[targetFid] = true;
+        // Drop empty placeholder fam_default if it has no code and no childName and we just loaded a real cloud family
+        if (targetFid !== 'fam_default' && v6.families['fam_default']) {
+          const defFam = v6.families['fam_default'];
+          const defCh = defFam.children && defFam.children[defFam.childOrder && defFam.childOrder[0]];
+          const isPlaceholder = !defFam.familyCode && (!defCh || !defCh.profile || !(defCh.profile.childName || '').trim()) && (!defCh || !(defCh.history || []).length);
+          if (isPlaceholder) {
+            delete v6.families['fam_default'];
+            v6.familyOrder = v6.familyOrder.filter(x => x !== 'fam_default');
+            if (v6.activeFamilyId === 'fam_default') {
+              v6.activeFamilyId = targetFid;
+              v6.activeChildId = srcFam.childOrder[0];
+            }
+          }
+        }
+        return targetFid;
+      }
+
       function getHeaderSwitcherLabel() {
         const v6 = state.v6;
         const fam = getActiveFamilyV6();
@@ -2148,7 +2216,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.4.0';
+      const APP_BUILD = '6.5.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -5732,31 +5800,14 @@
                 if (errEl) errEl.textContent = errMap[cRes && cRes.error] || (localRes && localRes.error) || 'Не удалось применить код';
                 return;
               }
-              return AchivkiAPI.joinFamilyByCode(cRes.familyCode, { navigateHome: false }).then(jRes => {
-                cloudBusy = false;
-                if (jRes && jRes.ok && jRes.exists) {
-                  const fam = getActiveFamilyV6();
-                  ensureFamilyAccessV6(fam);
-                  const uid = AchivkiCloud.getAuthUid() || AchivkiCloud.getClientId();
-                  fam.members[uid] = {
-                    id: uid,
-                    name: cRes.invite.role === 'parent' ? 'Второй родитель' : 'Наблюдатель',
-                    role: cRes.invite.role === 'parent' ? 'parent' : 'observer',
-                    childScope: cRes.invite.childScope || 'all',
-                    perms: cRes.invite.perms || defaultObserverPerms(),
-                    revoked: false,
-                    joinedAt: Date.now()
-                  };
-                  fam.localMemberId = uid;
-                  closeModal();
-                  playGentleChime();
-                  startJoinOnboardingV6(fam.members[uid].role, fam.id);
-                  showToast(`🟢 Приглашение ${upperRaw} активировано!`);
-                } else {
-                  if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
-                  if (errEl) errEl.textContent = (jRes && jRes.message) || 'Не удалось загрузить семью';
-                }
-              });
+              cloudBusy = false;
+              const hasExistingFamily = !!(state.onboardingDone && (state.familyCode || (state.v6 && state.v6.familyOrder && state.v6.familyOrder.length > 0 && (state.profile && (state.profile.childName || '').trim()))));
+              if (hasExistingFamily) {
+                window._pendingInviteJoin = { upperRaw, cRes };
+                App.openConfirmAddInvitedFamilyModal(upperRaw, cRes);
+                return;
+              }
+              return App._applyInvitedFamilyToCabinet(upperRaw, cRes, btn, errEl);
             }).catch(() => {
               cloudBusy = false;
               if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
@@ -6471,7 +6522,10 @@ service cloud.firestore {
               </button>`;
             }).join('');
             return `<div class="col" style="gap:8px;">
-              <div class="row-between" style="padding:0 2px;"><span class="fw-extra txt-muted" style="font-size:12.5px;text-transform:uppercase;">🏠 ${escapeHtml(fam.name || 'Семья')}</span>${fam.familyCode ? `<span class="txt-muted fw-bold" style="font-size:12px;">${escapeHtml(fam.familyCode)}</span>` : ''}</div>
+              <div class="row-between" style="padding:0 2px;gap:6px;">
+                <span class="fw-extra txt-muted" style="font-size:12.5px;text-transform:uppercase;">🏠 ${escapeHtml(fam.name || 'Семья')}</span>
+                <span class="badge-pill" style="font-size:11px;padding:2px 8px;">${m && m.role === 'observer' ? '👀 Наблюдатель' : '👤 Родитель'}</span>
+              </div>
               ${childrenHtml}
             </div>`;
           }).join('<hr style="border:none;border-top:1px solid var(--border);margin:4px 0;" />');
@@ -6641,18 +6695,29 @@ service cloud.firestore {
             render();
             return;
           }
-          const code = res.codes[0];
-          const loaded = await AchivkiCloud.loadFamily(code);
-          if (loaded && loaded.ok && loaded.data) {
-            applyRemotePayload(loaded.data, code, { force: true });
+          const loadedFids = [];
+          for (let i = 0; i < res.codes.length; i++) {
+            const code = res.codes[i];
+            try {
+              const loaded = await AchivkiCloud.loadFamily(code);
+              if (loaded && loaded.ok && loaded.data) {
+                const fid = mergeCloudFamilyIntoCabinet(loaded.data, code);
+                if (fid) loadedFids.push(fid);
+              }
+            } catch (e) {}
+          }
+          if (loadedFids.length) {
             state.onboardingDone = true;
-            saveState({ skipCloud: true });
+            const firstFid = loadedFids[0];
+            const firstFam = state.v6.families[firstFid];
+            applyActiveFromV6(firstFid, firstFam && firstFam.childOrder && firstFam.childOrder[0]);
             if (typeof startCloudLifecycle === 'function') startCloudLifecycle();
             this.closeModal();
             render();
-            showToast(`✅ Семья ${code} восстановлена из аккаунта!`);
+            this.openProfileSwitcherModal();
+            showToast(loadedFids.length > 1 ? `✅ Загружено семей: ${loadedFids.length}` : '✅ Семья восстановлена из аккаунта!');
           } else {
-            showToast('Не удалось загрузить семью ' + code);
+            showToast('Не удалось загрузить семьи из аккаунта');
           }
         },
         async signOutAccountUI() {
@@ -6699,6 +6764,68 @@ service cloud.firestore {
           render();
           showToast(`✏️ Имя обновлено: ${clean}`);
           return true;
+        },
+        openConfirmAddInvitedFamilyModal(invCode, cRes) {
+          const roleLabel = cRes && cRes.invite && cRes.invite.role === 'parent' ? '👤 Второй родитель' : '👀 Наблюдатель';
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">🏠 Добавить семью в мой кабинет?</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="info-flat info-setup" style="font-size:14.5px;">
+              Ваша текущая семья и её данные сохранятся. Новая семья добавится в ваш кабинет с ролью <strong>${roleLabel}</strong>, и вы сможете переключаться между ними в любой момент.
+            </div>
+            <div id="inv-confirm-err" class="err-msg"></div>
+            <div class="grid-2">
+              <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button>
+              <button type="button" id="btn-confirm-add-fam" onclick="App.confirmAddInvitedFamilyUI()" class="btn btn-setup btn-sm">Добавить в кабинет</button>
+            </div>
+          </div></div>`;
+        },
+        async confirmAddInvitedFamilyUI() {
+          const pending = window._pendingInviteJoin;
+          if (!pending) { this.closeModal(); return; }
+          const btn = document.getElementById('btn-confirm-add-fam');
+          const errEl = document.getElementById('inv-confirm-err');
+          if (btn) { btn.disabled = true; btn.textContent = 'Добавляем…'; }
+          await this._applyInvitedFamilyToCabinet(pending.upperRaw, pending.cRes, btn, errEl);
+          window._pendingInviteJoin = null;
+        },
+        async _applyInvitedFamilyToCabinet(upperRaw, cRes, btn, errEl) {
+          try {
+            const loaded = await AchivkiCloud.loadFamily(cRes.familyCode);
+            if (!loaded || !loaded.ok || !loaded.data) {
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+              if (errEl) errEl.textContent = 'Не удалось загрузить семью';
+              return;
+            }
+            const uid = AchivkiCloud.getAuthUid() || AchivkiCloud.getClientId();
+            const memberRec = {
+              id: uid,
+              name: cRes.invite.role === 'parent' ? 'Второй родитель' : 'Наблюдатель',
+              role: cRes.invite.role === 'parent' ? 'parent' : 'observer',
+              childScope: cRes.invite.childScope || 'all',
+              perms: cRes.invite.perms || defaultObserverPerms(),
+              revoked: false,
+              joinedAt: Date.now()
+            };
+            const targetFid = mergeCloudFamilyIntoCabinet(loaded.data, cRes.familyCode, memberRec);
+            if (!targetFid) {
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+              if (errEl) errEl.textContent = 'Ошибка добавления семьи';
+              return;
+            }
+            await AchivkiCloud.saveUserFamilyCode(cRes.familyCode);
+            const targetFam = state.v6.families[targetFid];
+            state.onboardingDone = true;
+            applyActiveFromV6(targetFid, targetFam && targetFam.childOrder && targetFam.childOrder[0]);
+            saveState({ fast: true });
+            if (typeof pushFamilyToCloud === 'function') pushFamilyToCloud(cRes.familyCode).catch(() => {});
+            this.closeModal();
+            playGentleChime();
+            showToast(`🟢 Семья добавлена в ваш кабинет (${memberRec.role === 'parent' ? 'Родитель' : 'Наблюдатель'})!`);
+            this.openProfileSwitcherModal();
+          } catch (e) {
+            if (btn) { btn.disabled = false; btn.textContent = 'Повторить'; }
+            if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
+          }
         },
         openCreateInviteModal() {
           const fam = getActiveFamilyV6();
