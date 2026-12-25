@@ -2142,7 +2142,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.3.0';
+      const APP_BUILD = '6.2.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2188,16 +2188,6 @@
         let db = null;
         let authUid = null;
         let authUser = null;
-
-        function isTelegramMiniApp() {
-          try {
-            const tg = window.Telegram && window.Telegram.WebApp;
-            if (!tg) return false;
-            return !!(tg.initData && String(tg.initData).length > 0) ||
-                   !!(tg.initDataUnsafe && tg.initDataUnsafe.user) ||
-                   /Telegram/i.test(navigator.userAgent || '');
-          } catch (e) { return false; }
-        }
         function extractAuthUser(u) {
           if (!u || !u.uid) return null;
           return {
@@ -2418,9 +2408,6 @@
             schemaVersion: 2
           };
           if (authUid) docData.allowedUids = window.firebase.firestore.FieldValue.arrayUnion(authUid);
-          if (authUid && authUser && !authUser.isAnonymous) {
-            docData.memberUids = window.firebase.firestore.FieldValue.arrayUnion(authUid);
-          }
           return db.collection('families').doc(norm).set(docData, { merge: true }).then(() => {
             if (authUid && authUser && !authUser.isAnonymous) {
               db.collection('users').doc(authUid).set({
@@ -2455,10 +2442,6 @@
               }
               const existingUids = (remoteData && Array.isArray(remoteData.allowedUids)) ? remoteData.allowedUids.slice() : [];
               if (authUid && !existingUids.includes(authUid)) existingUids.push(authUid);
-              const existingMemberUids = (remoteData && Array.isArray(remoteData.memberUids)) ? remoteData.memberUids.slice() : [];
-              if (authUid && authUser && !authUser.isAnonymous && !existingMemberUids.includes(authUid)) {
-                existingMemberUids.push(authUid);
-              }
               const txDoc = {
                 state: payload,
                 updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
@@ -2466,7 +2449,6 @@
                 schemaVersion: 2
               };
               if (existingUids.length) txDoc.allowedUids = existingUids;
-              if (existingMemberUids.length) txDoc.memberUids = existingMemberUids;
               tx.set(docRef, txDoc, { merge: true });
               return { merged: txRes.merged, hadRemote: !!remoteState, remoteInlineSelfies: txRes.remoteInlineSelfies || {} };
             });
@@ -2577,162 +2559,55 @@
           });
         }
 
-        function generateInviteToken() {
-          const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-          let s = 'tok_';
-          for (let i = 0; i < 28; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
-          return s;
-        }
-
-        function buildInviteUrl(token, payload) {
-          const base = window.location.origin + window.location.pathname;
-          try {
-            const jsonStr = JSON.stringify({
-              f: payload.familyCode,
-              r: payload.role,
-              s: payload.childScope,
-              p: payload.perms,
-              e: payload.expiresAt
-            });
-            const b64 = btoa(unescape(encodeURIComponent(jsonStr))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-            return `${base}?invite=${encodeURIComponent(token)}#d=${encodeURIComponent(b64)}`;
-          } catch (e) {
-            return `${base}?invite=${encodeURIComponent(token)}`;
-          }
-        }
-
-        function parseInvitePayloadFromHash(hashStr) {
-          try {
-            const m = String(hashStr || '').match(/#d=([A-Za-z0-9\-_]+)/);
-            if (!m) return null;
-            let b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
-            while (b64.length % 4) b64 += '=';
-            const jsonStr = decodeURIComponent(escape(atob(b64)));
-            const obj = JSON.parse(jsonStr);
-            if (!obj || !obj.f) return null;
-            return {
-              familyCode: normalizeFamilyCode(obj.f),
-              role: obj.r === 'parent' ? 'parent' : 'observer',
-              childScope: obj.s || 'all',
-              perms: obj.p || defaultObserverPerms(),
-              expiresAt: Number(obj.e) || 0
-            };
-          } catch (e) { return null; }
-        }
-
-        function publishCloudInvite(inv, familyCode, ttlMinutes) {
+        function publishCloudInvite(inv, familyCode) {
           const normFam = normalizeFamilyCode(familyCode);
-          const ttlMs = Math.max(5, Math.min(1440, Number(ttlMinutes) || 45)) * 60 * 1000;
-          const token = (inv && inv.token) || generateInviteToken();
-          const now = Date.now();
-          const expiresAt = Number(inv && inv.expiresAt) || (now + ttlMs);
-          if (!normFam) return Promise.resolve({ ok: false, error: 'invalid_invite' });
-          const payload = {
-            token,
-            code: (inv && inv.code) || token.slice(0, 10).toUpperCase(),
-            familyCode: normFam,
-            role: (inv && inv.role === 'parent') ? 'parent' : 'observer',
-            childScope: (inv && inv.childScope) || 'all',
-            perms: (inv && inv.perms) || defaultObserverPerms(),
-            createdAt: Number(inv && inv.createdAt) || now,
-            expiresAt,
-            used: false,
-            revoked: false,
-            createdByUid: authUid || getClientId()
-          };
-          const url = buildInviteUrl(token, payload);
+          const invCode = String((inv && inv.code) || '').trim().toUpperCase();
+          if (!normFam || !/^INV-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_invite' });
           return init().then(ir => {
-            if (!ir || !ir.ok || !db) return { ok: true, token, url, invite: payload, offline: true };
-            return db.collection('invites').doc(token).set(payload)
-              .then(() => ({ ok: true, token, url, invite: payload }))
-              .catch(() => ({ ok: true, token, url, invite: payload, fallbackHash: true }));
+            if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
+            return db.collection('invites').doc(invCode).set({
+              code: invCode,
+              familyCode: normFam,
+              role: inv.role === 'parent' ? 'parent' : 'observer',
+              childScope: inv.childScope || 'all',
+              perms: inv.perms || defaultObserverPerms(),
+              createdAt: Number(inv.createdAt) || Date.now(),
+              expiresAt: Number(inv.expiresAt) || (Date.now() + INVITE_TTL_MS),
+              used: false,
+              createdByUid: authUid || getClientId()
+            }).then(() => ({ ok: true, code: invCode })).catch(err => ({ ok: false, error: String(err && err.message || err) }));
           });
         }
 
-        function revokeCloudInvite(token) {
-          const clean = String(token || '').trim();
-          if (!clean) return Promise.resolve({ ok: false });
+        function redeemCloudInvite(rawInvCode) {
+          const invCode = String(rawInvCode || '').trim().toUpperCase();
+          if (!/^INV-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_code' });
           return init().then(ir => {
-            if (!ir || !ir.ok || !db) return { ok: false };
-            return db.collection('invites').doc(clean).update({
-              revoked: true,
-              revokedAt: Date.now()
-            }).then(() => ({ ok: true })).catch(() => ({ ok: false }));
-          });
-        }
-
-        function redeemCloudInvite(rawToken, fallbackPayload) {
-          const token = String(rawToken || '').trim();
-          const isLegacyInv = /^INV-[A-Z0-9]{6}$/i.test(token);
-          if (!token && !fallbackPayload) return Promise.resolve({ ok: false, error: 'invalid_code' });
-          return init().then(ir => {
-            if (!ir || !ir.ok || !db) {
-              if (fallbackPayload && fallbackPayload.familyCode) {
-                if (fallbackPayload.expiresAt && Date.now() >= Number(fallbackPayload.expiresAt)) {
-                  return { ok: false, error: 'expired' };
-                }
-                return { ok: true, invite: fallbackPayload, familyCode: normalizeFamilyCode(fallbackPayload.familyCode), offline: true };
-              }
-              return { ok: false, error: (ir && ir.error) || 'not_ready' };
-            }
-            const docId = isLegacyInv ? token.toUpperCase() : token;
-            const invRef = db.collection('invites').doc(docId);
-            const uid = authUid || getClientId();
-            const isAccount = !!(authUid && authUser && !authUser.isAnonymous);
-
-            return db.runTransaction(tx => {
-              return tx.get(invRef).then(snap => {
-                let inv = null;
-                if (snap && snap.exists) {
-                  inv = snap.data();
-                } else if (fallbackPayload && fallbackPayload.familyCode) {
-                  inv = { ...fallbackPayload, used: false, revoked: false };
-                } else {
-                  throw new Error('not_found');
-                }
-                if (!inv || !inv.familyCode) throw new Error('invalid_invite');
-                if (inv.revoked) throw new Error('revoked');
-                if (inv.used) throw new Error('already_used');
-                if (Date.now() >= Number(inv.expiresAt || 0)) throw new Error('expired');
-
-                const famCode = normalizeFamilyCode(inv.familyCode);
-                const famRef = db.collection('families').doc(famCode);
-                const famPatch = {
-                  joinInviteToken: docId,
-                  lastJoinedMember: {
-                    uid,
-                    email: (authUser && authUser.email) || '',
-                    role: inv.role === 'parent' ? 'parent' : 'observer',
-                    joinedAt: Date.now()
-                  }
-                };
-                if (authUid) famPatch.allowedUids = window.firebase.firestore.FieldValue.arrayUnion(authUid);
-                if (isAccount) famPatch.memberUids = window.firebase.firestore.FieldValue.arrayUnion(authUid);
-
-                tx.set(famRef, famPatch, { merge: true });
-                tx.set(invRef, {
-                  ...(inv || {}),
-                  used: true,
-                  usedByUid: uid,
-                  usedByEmail: (authUser && authUser.email) || '',
-                  usedAt: Date.now()
-                }, { merge: true });
-
-                return { ok: true, invite: inv, familyCode: famCode };
-              });
-            }).then(res => {
-              if (res && res.ok && isAccount) {
-                saveUserFamilyCode(res.familyCode);
-              }
-              return res;
-            }).catch(err => {
-              const msg = String(err && err.message || err);
-              if (['not_found','invalid_invite','revoked','already_used','expired'].includes(msg)) {
-                return { ok: false, error: msg };
-              }
-              return { ok: false, error: msg };
+            if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
+            const invRef = db.collection('invites').doc(invCode);
+            return invRef.get({ source: 'server' }).catch(() => invRef.get()).then(snap => {
+              if (!snap || !snap.exists) return { ok: false, error: 'not_found' };
+              const inv = snap.data();
+              if (!inv || !inv.familyCode) return { ok: false, error: 'invalid_invite' };
+              if (inv.used) return { ok: false, error: 'already_used' };
+              if (Date.now() >= Number(inv.expiresAt || 0)) return { ok: false, error: 'expired' };
+              const famCode = normalizeFamilyCode(inv.familyCode);
+              const uid = authUid || getClientId();
+              // Добавляем UID устройства в allowedUids семьи, предъявив joinInviteCode для правил Firestore
+              const famRef = db.collection('families').doc(famCode);
+              const updateFam = authUid
+                ? famRef.update({
+                    allowedUids: window.firebase.firestore.FieldValue.arrayUnion(authUid),
+                    joinInviteCode: invCode
+                  }).catch(() => {})
+                : Promise.resolve();
+              return updateFam.then(() => invRef.update({
+                used: true,
+                usedByUid: uid,
+                usedAt: Date.now()
+              }).catch(() => {})).then(() => ({ ok: true, invite: inv, familyCode: famCode }));
             });
-          });
+          }).catch(err => ({ ok: false, error: String(err && err.message || err) }));
         }
 
         function mapAuthError(err) {
@@ -2852,10 +2727,8 @@
           signOutAccount,
           saveUserFamilyCode,
           loadUserFamilyCodes,
-          isTelegramMiniApp,
-          parseInvitePayloadFromHash,
+          getAuthUid: () => authUid,
           publishCloudInvite,
-          revokeCloudInvite,
           redeemCloudInvite,
           getLastError: () => lastError,
           getLastSyncAt: () => lastSyncAt,
@@ -3091,22 +2964,6 @@
             it.updatedAtMs = bumpTs(old.updatedAtMs);
           }
         });
-
-        // Уведомление создателю семьи о новом участнике по инвайту
-        try {
-          const fam = getActiveFamilyV6();
-          const joined = remoteData && remoteData.lastJoinedMember;
-          const prevJoinedAt = (fam && fam._lastNotifiedJoinAt) || 0;
-          if (fam && joined && joined.joinedAt && Number(joined.joinedAt) > prevJoinedAt && canCurrentUser('manageFamily')) {
-            fam._lastNotifiedJoinAt = Number(joined.joinedAt);
-            const roleLabel = joined.role === 'parent' ? 'второй родитель' : 'наблюдатель';
-            const who = joined.email || 'новый участник';
-            showToast(`👥 К семье подключился ${roleLabel} (${who})`);
-            if (window.App && App.sendTelegramNotif) {
-              App.sendTelegramNotif(`👥 В «Ачивки» к семье «${fam.name || 'Наша семья'}» подключился ${roleLabel}: ${who}`);
-            }
-          }
-        } catch (e) {}
 
         // Заявки и предложения ребёнка
         ['rewardRequests', 'proposals'].forEach(arrKey => {
@@ -5068,25 +4925,7 @@
                 <div><div class="fw-extra">🧒 Дети в семье (${fam.childOrder.length})</div><div class="txt-muted" style="font-size:13px;">${escapeHtml(fam.childOrder.map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок').join(', '))}</div></div>
                 <button type="button" onclick="App.openAddChildModal()" class="btn btn-soft btn-xs">+ Ребёнок</button>
               </div>
-              ${(() => {
-                const links = Object.values(fam.invites || {}).filter(inv => inv && !inv.used && !inv.revoked && Date.now() < Number(inv.expiresAt || 0));
-                if (!links.length) return '';
-                return `<div class="card col" style="gap:6px;border-color:var(--sky);background:var(--sky-soft);">
-                  <div class="fw-extra" style="font-size:13px;color:var(--sky-text);">🔗 Активные ссылки-приглашения (одноразовые)</div>
-                  ${links.map(inv => {
-                    const leftMin = Math.max(1, Math.ceil((Number(inv.expiresAt) - Date.now()) / 60000));
-                    const key = inv.token || inv.code;
-                    return `<div class="row-between info-flat" style="padding:8px 10px;gap:8px;">
-                      <div style="min-width:0;flex:1;">
-                        <div class="fw-extra" style="font-size:13px;">${inv.role==='parent'?'👤 Родитель':'👀 Наблюдатель'} · ${leftMin} мин</div>
-                        <div class="txt-muted" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(inv.url || inv.code)}</div>
-                      </div>
-                      <button type="button" onclick="App.copyInviteCode('${escapeHtml(inv.url || inv.code)}')" class="btn btn-soft btn-xs">📋</button>
-                      <button type="button" onclick="App.revokeInviteUI('${escapeHtml(key)}')" class="btn btn-rose btn-xs">Отозвать</button>
-                    </div>`;
-                  }).join('')}
-                </div>`;
-              })()}
+              ${activeInvites.length ? `<div class="card col" style="gap:6px;border-color:var(--sky);background:var(--sky-soft);"><div class="fw-extra" style="font-size:13px;color:var(--sky-text);">🎟️ Активные инвайт-коды (24 ч, одноразовые)</div>${activeInvites.map(inv => `<div class="row-between info-flat" style="padding:8px 10px;"><span class="fw-extra" style="font-family:ui-monospace,monospace;">${escapeHtml(inv.code)}</span><span class="txt-muted" style="font-size:12.5px;">${inv.role==='parent'?'Родитель':'Наблюдатель'}</span><button type="button" onclick="App.copyInviteCode('${inv.code}')" class="btn btn-soft btn-xs">📋</button></div>`).join('')}</div>` : ''}
               ${members.map(m => {
                 const isObs = m.role === 'observer';
                 const isSelf = m.id === fam.localMemberId;
@@ -5765,76 +5604,15 @@
             render();
           }).catch(() => { cloudBusy = false; showToast('Не удалось загрузить данные'); render(); });
         },
-        openJoinFamilyModal(opts) {
-          const invToken = (opts && opts.inviteToken) || '';
-          const invPayload = (opts && opts.invitePayload) || null;
-          state.drafts.pendingInviteLink = (invToken || invPayload) ? { token: invToken, payload: invPayload } : null;
-          if (invToken || invPayload) {
-            const roleLbl = (invPayload && invPayload.role === 'parent') ? 'второго родителя' : 'наблюдателя';
-            const leftMin = (invPayload && invPayload.expiresAt) ? Math.max(0, Math.ceil((Number(invPayload.expiresAt) - Date.now()) / 60000)) : 45;
-            document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
-              <div class="row-between"><h3 class="h3">🎟️ Приглашение в семью</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-              <div class="info-flat info-sky" style="font-size:14px;">Одноразовая ссылка на роль <strong>${roleLbl}</strong>${leftMin ? ` · осталось ~${leftMin} мин` : ''}. Ручной ввод кода семьи не требуется.</div>
-              <div id="join-family-err" class="err-msg" style="margin-top:0;min-height:18px;"></div>
-              <button type="button" id="btn-join-family" onclick="App.submitInviteLinkJoin()" class="btn btn-setup btn-full">Принять приглашение</button>
-            </div></div>`;
-            return;
-          }
+        openJoinFamilyModal() {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
-            <div class="row-between"><h3 class="h3">🎟️ Вход по приглашению</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-            <p class="txt-info txt-muted">Вставьте ссылку-приглашение, которую отправил родитель (или войдите в свой аккаунт, чтобы восстановить семьи):</p>
-            <input id="join-family-input" type="text" class="input" autocomplete="off" spellcheck="false" placeholder="https://.../?invite=tok_..." onkeydown="if(event.key==='Enter'){App.submitJoinFamily();}" />
+            <div class="row-between"><h3 class="h3">🔑 Вход по коду семьи</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <p class="txt-info txt-muted">Введите код из раздела <strong>«Ещё → Код семьи»</strong> на первом устройстве:</p>
+            <input id="join-family-input" type="text" class="input" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ACH-4K7M2P" style="text-align:center;font-size:20px;letter-spacing:1.5px;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;" onkeydown="if(event.key==='Enter'){App.submitJoinFamily();}" />
             <div id="join-family-err" class="err-msg" style="margin-top:0;min-height:18px;"></div>
-            <div class="grid-2">
-              <button type="button" id="btn-join-family" onclick="App.submitJoinFamily()" class="btn btn-setup btn-sm">Принять ссылку</button>
-              <button type="button" onclick="App.closeModal();App.openAccountModal();" class="btn btn-soft btn-sm">🔐 В аккаунт</button>
-            </div>
+            <button type="button" id="btn-join-family" onclick="App.submitJoinFamily()" class="btn btn-setup btn-full">Подключить семью</button>
           </div></div>`;
           setTimeout(() => { const inp = document.getElementById('join-family-input'); if (inp) inp.focus(); }, 60);
-        },
-        async submitInviteLinkJoin() {
-          if (cloudBusy) return;
-          const pending = state.drafts.pendingInviteLink;
-          if (!pending) return;
-          const errEl = document.getElementById('join-family-err');
-          const btn = document.getElementById('btn-join-family');
-          cloudBusy = true;
-          if (btn) { btn.disabled = true; btn.textContent = 'Активируем…'; }
-          const cRes = await AchivkiCloud.redeemCloudInvite(pending.token, pending.payload);
-          if (!cRes || !cRes.ok) {
-            cloudBusy = false;
-            if (btn) { btn.disabled = false; btn.textContent = 'Принять приглашение'; }
-            const errMap = { not_found: 'Ссылка не найдена', revoked: 'Ссылка отозвана родителем', already_used: 'Ссылка уже использована', expired: 'Срок действия ссылки истёк' };
-            if (errEl) errEl.textContent = errMap[cRes && cRes.error] || 'Не удалось активировать ссылку';
-            return;
-          }
-          const jRes = await AchivkiAPI.joinFamilyByCode(cRes.familyCode, { navigateHome: false });
-          cloudBusy = false;
-          if (jRes && jRes.ok && jRes.exists) {
-            const fam = getActiveFamilyV6();
-            ensureFamilyAccessV6(fam);
-            const uid = AchivkiCloud.getAuthUid() || AchivkiCloud.getClientId();
-            const au = AchivkiCloud.getAuthUser ? AchivkiCloud.getAuthUser() : null;
-            fam.members[uid] = {
-              id: uid,
-              name: (au && au.email) || (cRes.invite.role === 'parent' ? 'Второй родитель' : 'Наблюдатель'),
-              role: cRes.invite.role === 'parent' ? 'parent' : 'observer',
-              childScope: cRes.invite.childScope || 'all',
-              perms: cRes.invite.perms || defaultObserverPerms(),
-              revoked: false,
-              joinedAt: Date.now()
-            };
-            fam.localMemberId = uid;
-            state.drafts.pendingInviteLink = null;
-            try { window.history.replaceState({}, document.title, window.location.pathname); } catch (e) {}
-            closeModal();
-            playGentleChime();
-            startJoinOnboardingV6(fam.members[uid].role, fam.id);
-            showToast('🟢 Вы подключены к семье!');
-          } else {
-            if (btn) { btn.disabled = false; btn.textContent = 'Принять приглашение'; }
-            if (errEl) errEl.textContent = (jRes && jRes.message) || 'Не удалось загрузить семью';
-          }
         },
         submitJoinFamily() {
           if (cloudBusy) return;
@@ -6684,16 +6462,11 @@ service cloud.firestore {
             </div></div>`;
             return;
           }
-          const isTg = !!(window.AchivkiCloud && window.AchivkiCloud.isTelegramMiniApp && window.AchivkiCloud.isTelegramMiniApp());
-          const famLabel = state.familyCode ? `Текущая семья <strong>${escapeHtml(state.familyCode)}</strong> привяжется к аккаунту.` : 'После входа восстановим семьи из вашего аккаунта.';
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
             <div class="row-between"><h3 class="h3">🔐 Вход и сохранение данных</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-            <div class="info-flat info-setup" style="font-size:14px;">${famLabel} При смене телефона просто войдите в этот же аккаунт.</div>
-            ${isTg
-              ? `<div class="info-flat info-amber" style="font-size:13px;">В Telegram Mini App вход через Google скрыт (доступен только в браузере). Используйте почту и пароль.</div>`
-              : `<button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / привязать через Google</button>
-                 <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>`
-            }
+            <div class="info-flat info-setup" style="font-size:14px;">Привяжите Google или почту, чтобы текущая семья сохранилась за вами навсегда. Или войдите в существующий аккаунт, чтобы восстановить семьи на новом телефоне.</div>
+            <button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / привязать через Google</button>
+            <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>
             <input id="auth-email-in" type="email" class="input input-sm" placeholder="Электронная почта (любая)" autocomplete="email" />
             <input id="auth-pass-in" type="password" class="input input-sm" placeholder="Пароль (от 6 символов)" autocomplete="current-password" />
             <div id="auth-err-box" class="err-msg" style="display:none;"></div>
@@ -6798,21 +6571,13 @@ service cloud.firestore {
               <label class="row"><input id="inv-p-rew" type="checkbox" style="width:18px;height:18px;accent-color:var(--setup);" /><span class="txt-info">Одобрение наград</span></label>
               <label class="row"><input id="inv-p-ext" type="checkbox" style="width:18px;height:18px;accent-color:var(--setup);" /><span class="txt-info">Редактирование дел, наград и предложений</span></label>
             </div>
-            <label class="col" style="gap:4px;"><span class="txt-muted fw-bold" style="font-size:13px;">Срок действия ссылки</span>
-              <select id="inv-ttl" class="input input-sm">
-                <option value="30">30 минут</option>
-                <option value="45" selected>45 минут</option>
-                <option value="60">60 минут</option>
-              </select>
-            </label>
-            <div class="txt-muted" style="font-size:12.5px;">Одноразовая ссылка с зашитой ролью и правами. Можно отозвать до активации.</div>
-            <button type="button" id="btn-create-inv-link" onclick="App.submitCreateInvite()" class="btn btn-setup btn-full">🔗 Создать ссылку-приглашение</button>
+            <div class="txt-muted" style="font-size:12.5px;">Код одноразовый, действует 24 часа.</div>
+            <button type="button" onclick="App.submitCreateInvite()" class="btn btn-setup btn-full">Создать код INV-XXXXXX</button>
           </div></div>`;
         },
-        async submitCreateInvite() {
+        submitCreateInvite() {
           const role = document.getElementById('inv-role')?.value || 'observer';
           const scVal = document.getElementById('inv-scope')?.value || 'all';
-          const ttlMin = Number(document.getElementById('inv-ttl')?.value) || 45;
           const childScope = scVal === 'all' ? 'all' : [scVal];
           const perms = role === 'observer' ? {
             dailyOps: !!document.getElementById('inv-p-daily')?.checked,
@@ -6820,29 +6585,8 @@ service cloud.firestore {
             extendedEdit: !!document.getElementById('inv-p-ext')?.checked
           } : null;
           const inv = AchivkiAPI.createInvite({ role, childScope, perms });
-          if (!inv) return;
-          inv.expiresAt = Date.now() + ttlMin * 60 * 1000;
-          inv.token = 'tok_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 14);
-          const famCode = state.familyCode || (getActiveFamilyV6() && getActiveFamilyV6().familyCode) || '';
-          const pub = await AchivkiCloud.publishCloudInvite(inv, famCode, ttlMin);
-          inv.url = (pub && pub.url) || '';
-          const fam = getActiveFamilyV6();
-          if (fam && fam.invites) fam.invites[inv.token] = inv;
-          saveState({ skipCloud: true });
           this.closeModal();
-          render();
-          if (inv.url) copyTextSafe(inv.url, `Ссылка-приглашение (${ttlMin} мин) скопирована 📋`);
-        },
-        revokeInviteUI(token) {
-          const fam = getActiveFamilyV6();
-          if (fam && fam.invites && fam.invites[token]) {
-            fam.invites[token].revoked = true;
-            fam.invites[token].revokedAt = Date.now();
-          }
-          AchivkiCloud.revokeCloudInvite(token).catch(() => {});
-          saveState({ skipCloud: true });
-          render();
-          showToast('🚫 Приглашение отозвано');
+          if (inv) copyTextSafe(inv.code, `Код приглашения ${inv.code} создан и скопирован 📋`);
         },
         copyInviteCode(code) { copyTextSafe(code, `Код ${code} скопирован 📋`); },
         toggleObsPerm(memberId, permKey) {
@@ -6995,14 +6739,6 @@ service cloud.firestore {
           applyTheme(); render();
           if (state.onboardingDone || state.step !== 'intro') window.dismissSplash(true);
           else setTimeout(() => window.dismissSplash(false), 3200);
-          try {
-            const params = new URLSearchParams(window.location.search || '');
-            const token = (params.get('invite') || '').trim();
-            const payload = window.AchivkiCloud && window.AchivkiCloud.parseInvitePayloadFromHash ? window.AchivkiCloud.parseInvitePayloadFromHash(window.location.hash || '') : null;
-            if ((token || payload) && window.App && typeof window.App.openJoinFamilyModal === 'function') {
-              window.App.openJoinFamilyModal({ inviteToken: token, invitePayload: payload });
-            }
-          } catch (e) {}
           try { startCloudLifecycle(); } catch (e) {}
         } catch (e) { window.dismissSplash(true); }
       }
