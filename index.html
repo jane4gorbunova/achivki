@@ -2148,7 +2148,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.3.1';
+      const APP_BUILD = '6.4.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2676,7 +2676,22 @@
           }).catch(e => ({ ok: false, codes: [], error: e && e.message }));
         }
 
+        function isTelegramMiniApp() {
+          try {
+            if (window.Telegram && window.Telegram.WebApp && typeof window.Telegram.WebApp.initData === 'string' && window.Telegram.WebApp.initData.length > 0) {
+              return true;
+            }
+          } catch (e) {}
+          try {
+            const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+            if (/Telegram/i.test(ua)) return true;
+          } catch (e) {}
+          return false;
+        }
         function signInWithGoogle() {
+          if (isTelegramMiniApp()) {
+            return Promise.resolve({ ok: false, error: 'Вход через Google в Telegram Mini App отключён — используйте почту и пароль' });
+          }
           return init().then(() => {
             if (!window.firebase || typeof window.firebase.auth !== 'function') return { ok: false, error: 'Firebase Auth не загружен' };
             const auth = window.firebase.auth();
@@ -2762,6 +2777,7 @@
           saveUserFamilyCode,
           loadUserFamilyCodes,
           getAuthUid: () => authUid,
+          isTelegramMiniApp,
           publishCloudInvite,
           redeemCloudInvite,
           getLastError: () => lastError,
@@ -4185,9 +4201,12 @@
               <div>
                 <div class="slide-dots">${[0,1,2,3].map(i => `<button type="button" onclick="App.setSlide(${i})" class="slide-dot ${idx===i?'active':''}" aria-label="Слайд ${i+1}"></button>`).join('')}</div>
                 <button type="button" onclick="App.nextSlide()" class="btn btn-setup btn-full">${idx < 3 ? 'Далее →' : 'Начать настройку →'}</button>
-                <div class="row-between mt-2" style="justify-content:center;gap:14px;flex-wrap:wrap;">
-                  <button type="button" onclick="App.openAccountModal()" class="btn-link" style="font-size:14.5px;text-decoration:underline;text-underline-offset:3px;color:var(--setup-text);">🔐 Войти в аккаунт</button>
-                  <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14.5px;text-decoration:underline;text-underline-offset:3px;">У нас уже есть код семьи</button>
+                <div class="card col mt-3" style="gap:8px;padding:12px 14px;">
+                  <div class="grid-2" style="gap:8px;">
+                    <button type="button" onclick="App.openAccountModal({ focusEmail: true })" class="btn btn-setup btn-sm">🔐 Взрослым: войти / создать</button>
+                    <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-sm">🧒 Ребёнку: код устройства</button>
+                  </div>
+                  <div class="txt-muted" style="font-size:12.5px;text-align:center;line-height:1.4;">Чтобы подключиться к уже существующей семье, попросите у родителя одноразовую ссылку-приглашение — вручную подключиться самому нельзя.</div>
                 </div>
               </div>
             </div>`;
@@ -6523,7 +6542,8 @@ service cloud.firestore {
             <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.logoutProfile(),'🔐 PIN для выхода из профиля')" class="btn btn-rose btn-sm">Выйти</button></div>
           </div></div>`;
         },
-        openAccountModal() {
+        openAccountModal(opts) {
+          const focusEmail = !!(opts && opts.focusEmail);
           const au = window.AchivkiCloud && window.AchivkiCloud.getAuthUser ? window.AchivkiCloud.getAuthUser() : null;
           const isLinked = !!(au && !au.isAnonymous);
           if (isLinked) {
@@ -6540,8 +6560,14 @@ service cloud.firestore {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
             <div class="row-between"><h3 class="h3">🔐 Вход и сохранение данных</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
             <div class="info-flat info-setup" style="font-size:14px;">Привяжите Google или почту, чтобы текущая семья сохранилась за вами навсегда. Или войдите в существующий аккаунт, чтобы восстановить семьи на новом телефоне.</div>
-            <button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / привязать через Google</button>
-            <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>
+            ${(window.AchivkiCloud && AchivkiCloud.isTelegramMiniApp && AchivkiCloud.isTelegramMiniApp()) ? '' : `
+              <button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / привязать через Google</button>
+              <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>
+            `}
+            <div class="col" style="gap:4px;">
+              <label class="txt-muted fw-bold" style="font-size:12.5px;">Название новой семьи (если создаёте впервые)</label>
+              <input id="auth-family-name-in" type="text" class="input input-sm" value="${escapeHtml((getActiveFamilyV6() && getActiveFamilyV6().name) || state.familyName || '')}" placeholder="Например: Семья Горбуновых" />
+            </div>
             <input id="auth-email-in" type="email" class="input input-sm" placeholder="Электронная почта (любая)" autocomplete="email" />
             <input id="auth-pass-in" type="password" class="input input-sm" placeholder="Пароль (от 6 символов)" autocomplete="current-password" />
             <div id="auth-err-box" class="err-msg" style="display:none;"></div>
@@ -6558,6 +6584,17 @@ service cloud.firestore {
             if (box) { box.textContent = (res && res.error) || 'Ошибка входа'; box.style.display = 'block'; }
             else showToast((res && res.error) || 'Ошибка входа');
             return;
+          }
+          const famNameVal = (document.getElementById('auth-family-name-in')?.value || '').trim();
+          if (famNameVal) {
+            const now = Date.now();
+            state.familyName = famNameVal;
+            state.familyNameUpdatedAt = now;
+            if (!state._syncMeta) state._syncMeta = {};
+            state._syncMeta.familyNameAt = now;
+            const fam = getActiveFamilyV6();
+            if (fam) { fam.name = famNameVal; fam.nameUpdatedAt = now; }
+            saveState({ skipCloud: true });
           }
           this.closeModal();
           if (state.familyCode) {
