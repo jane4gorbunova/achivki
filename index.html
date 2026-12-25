@@ -751,9 +751,11 @@
       function cloneObj(v) { return JSON.parse(JSON.stringify(v)); }
       function defaultObserverPerms() { return { dailyOps: true, approveRewards: false, extendedEdit: false }; }
       function getLocalClientIdSafe() {
-        if (typeof AchivkiCloud !== 'undefined' && typeof AchivkiCloud.getClientId === 'function') {
-          return AchivkiCloud.getClientId();
-        }
+        try {
+          if (window.AchivkiCloud && typeof window.AchivkiCloud.getClientId === 'function') {
+            return window.AchivkiCloud.getClientId();
+          }
+        } catch (e) {}
         let cid = safeStorage.get('achivki_client_id_v1');
         if (!cid) {
           cid = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
@@ -944,7 +946,7 @@
         applyTheme();
         if ((state.familyCode || '') !== prevCode) {
           try {
-            if (typeof AchivkiCloud !== 'undefined') AchivkiCloud.unsubscribe();
+            if (window.AchivkiCloud && typeof window.AchivkiCloud.unsubscribe === 'function') window.AchivkiCloud.unsubscribe();
             if (typeof startCloudLifecycle === 'function') startCloudLifecycle();
           } catch (e) {}
         }
@@ -2137,7 +2139,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.0.1';
+      const APP_BUILD = '6.0.2';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
