@@ -942,6 +942,12 @@
         FAMILY_SCOPED_KEYS.forEach(k => {
           if (fam[k] !== undefined) state[k] = cloneObj(fam[k]);
         });
+        if ((!state.familyName || !state.familyName.trim()) && fam.name && fam.name.trim()) {
+          state.familyName = fam.name.trim();
+        }
+        if (fam.nameUpdatedAt && (!state.familyNameUpdatedAt || fam.nameUpdatedAt > state.familyNameUpdatedAt)) {
+          state.familyNameUpdatedAt = fam.nameUpdatedAt;
+        }
         CHILD_SCOPED_KEYS.forEach(k => {
           if (ch[k] !== undefined) state[k] = cloneObj(ch[k]);
         });
@@ -960,8 +966,11 @@
         return true;
       }
 
-      function mergeCloudFamilyIntoCabinet(remotePayload, code, memberOverride) {
-        if (!remotePayload || typeof remotePayload !== 'object') return null;
+      function mergeCloudFamilyIntoCabinet(remoteDoc, code, memberOverride) {
+        if (!remoteDoc || typeof remoteDoc !== 'object') return null;
+        const remotePayload = (remoteDoc.state && typeof remoteDoc.state === 'object') ? remoteDoc.state : remoteDoc;
+        const docName = (typeof remoteDoc.name === 'string' ? remoteDoc.name : '').trim();
+        const docNameAt = Number(remoteDoc.nameUpdatedAt) || 0;
         migrateStateToV6();
         syncActiveToV6();
         const v6 = state.v6;
@@ -982,8 +991,8 @@
           const chId = 'ch_' + (normCode || Date.now());
           srcFam = {
             id: targetFid || ('fam_' + (normCode || Date.now())),
-            name: (remotePayload.familyName || '').trim() || 'Семья',
-            nameUpdatedAt: Number(remotePayload.familyNameUpdatedAt) || 0,
+            name: (remotePayload.familyName || docName || '').trim() || 'Семья',
+            nameUpdatedAt: Math.max(Number(remotePayload.familyNameUpdatedAt) || 0, docNameAt),
             ...extractFamilySnapshot(remotePayload),
             childOrder: [chId],
             children: { [chId]: { id: chId, ...extractChildSnapshot(remotePayload) } }
@@ -995,7 +1004,16 @@
         }
         srcFam.id = targetFid;
         if (normCode) srcFam.familyCode = normCode;
-        if (remotePayload.familyName && !srcFam.name) srcFam.name = String(remotePayload.familyName).trim();
+        const bestName = (remotePayload.familyName || docName || (srcFam && srcFam.name) || '').trim();
+        const bestNameAt = Math.max(Number(remotePayload.familyNameUpdatedAt) || 0, docNameAt, Number(srcFam && srcFam.nameUpdatedAt) || 0);
+        if (bestName && (bestNameAt >= (Number(srcFam.nameUpdatedAt) || 0) || !srcFam.name || srcFam.name === 'Наша семья' || srcFam.name === 'Семья')) {
+          srcFam.name = bestName;
+          srcFam.familyName = bestName;
+          srcFam.nameUpdatedAt = bestNameAt;
+          srcFam.familyNameUpdatedAt = bestNameAt;
+        } else if (srcFam.name && !srcFam.familyName) {
+          srcFam.familyName = srcFam.name;
+        }
         ensureFamilyAccessV6(srcFam);
         ensureFamilyCatalogV6(srcFam);
         if (memberOverride && memberOverride.id) {
@@ -2216,7 +2234,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.5.0';
+      const APP_BUILD = '6.5.2';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -6714,7 +6732,7 @@ service cloud.firestore {
             if (typeof startCloudLifecycle === 'function') startCloudLifecycle();
             this.closeModal();
             render();
-            this.openProfileSwitcherModal();
+            if (loadedFids.length > 1) this.openProfileSwitcherModal();
             showToast(loadedFids.length > 1 ? `✅ Загружено семей: ${loadedFids.length}` : '✅ Семья восстановлена из аккаунта!');
           } else {
             showToast('Не удалось загрузить семьи из аккаунта');
