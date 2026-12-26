@@ -1089,6 +1089,27 @@
         for (let i = 0; i < 6; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
         return 'INV-' + s;
       }
+      function generateChildLinkCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let s = '';
+        for (let i = 0; i < 6; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
+        return 'KID-' + s;
+      }
+      function formatInviteCountdown(expiresAt) {
+        const left = Number(expiresAt || 0) - Date.now();
+        if (left <= 0) return 'истёк';
+        const mins = Math.ceil(left / 60000);
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        if (h <= 0) return `${m} мин`;
+        return m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
+      }
+      function buildInviteLinkUrl(code, isChild) {
+        const base = (window.location && window.location.origin && window.location.origin !== 'null' && !window.location.origin.startsWith('file'))
+          ? (window.location.origin + window.location.pathname)
+          : 'https://jane4gorbunova.github.io/achivki/';
+        return `${base}?${isChild ? 'childlink' : 'invite'}=${encodeURIComponent(code)}`;
+      }
 
       function cleanupChildFromCatalogAndScopes(fam, childId) {
         if (!fam || !childId) return;
@@ -1881,19 +1902,43 @@
           }
           return ok;
         },
-        createNewFamily({ familyName, childName, birthDate = '' } = {}) {
+        createNewFamily({ familyName, childName, birthDate = '', copyFromFamilyId = '', copyOpts = null, manualSetup = false } = {}) {
           migrateStateToV6();
           if (this.isChildTabletMode()) return null;
           syncActiveToV6();
           const famId = 'fam_' + Date.now();
           const childId = 'ch_' + (Date.now() + 1);
           const base = createInitialState();
+          const srcFam = (copyFromFamilyId && state.v6.families[copyFromFamilyId]) ? state.v6.families[copyFromFamilyId] : null;
+          const opts = copyOpts || { rules: true, rewards: true, consequences: true, tasks: false, reminders: true };
+          const famSnap = extractFamilySnapshot(base);
+          const nowTs = Date.now();
+          const cleanName = (familyName || '').trim() || `Семья ${state.v6.familyOrder.length + 1}`;
+          famSnap.familyName = cleanName;
+          famSnap.familyNameUpdatedAt = nowTs;
+          if (srcFam) {
+            if (opts.rules && srcFam.rules) famSnap.rules = cloneObj(srcFam.rules);
+            if (opts.rewards && Array.isArray(srcFam.rewards)) famSnap.rewards = cloneObj(srcFam.rewards);
+            if (opts.consequences && Array.isArray(srcFam.consequences)) famSnap.consequences = cloneObj(srcFam.consequences);
+            if (opts.reminders && Array.isArray(srcFam.reminders)) famSnap.reminders = cloneObj(srcFam.reminders);
+          }
+          const chRec = createEmptyChildRecord(childId, childName, birthDate);
+          if (srcFam && opts.tasks) {
+            const srcCid = srcFam.childOrder && srcFam.childOrder[0];
+            const srcCh = srcCid && srcFam.children && srcFam.children[srcCid];
+            if (srcCh && Array.isArray(srcCh.tasks)) chRec.tasks = cloneObj(srcCh.tasks);
+          } else {
+            const br = chRec.profile.ageFilter || '8-9';
+            const defIds = EXPERT_DEFAULTS_BY_AGE[br] || EXPERT_DEFAULTS_BY_AGE['8-9'];
+            chRec.tasks.forEach(t => { if (!t.isCustom) t.selected = defIds.includes(t.id); });
+          }
           const famRec = {
             id: famId,
-            name: (familyName || '').trim() || `Семья ${state.v6.familyOrder.length + 1}`,
-            ...extractFamilySnapshot(base),
+            name: cleanName,
+            nameUpdatedAt: nowTs,
+            ...famSnap,
             childOrder: [childId],
-            children: { [childId]: createEmptyChildRecord(childId, childName, birthDate) }
+            children: { [childId]: chRec }
           };
           ensureFamilyAccessV6(famRec);
           ensureFamilyCatalogV6(famRec);
@@ -1901,12 +1946,17 @@
           state.v6.familyOrder.push(famId);
           state.v6.familyNotifEnabled[famId] = true;
           applyActiveFromV6(famId, childId);
-          state.onboardingDone = true;
+          if (manualSetup) {
+            state.onboardingDone = false;
+            state.step = 'routine';
+          } else {
+            state.onboardingDone = true;
+          }
           saveState({ skipCloud: true }); render();
           showToast(`🏠 Создана семья «${famRec.name}»`);
           return famRec;
         },
-        addChildToCurrentFamily({ childName, birthDate = '' } = {}) {
+        addChildToCurrentFamily({ childName, birthDate = '', copyFromChildId = '', openCustomTasks = false } = {}) {
           migrateStateToV6();
           if (!canCurrentUser('manageFamily')) { showToast('Доступно только родителям'); return null; }
           syncActiveToV6();
@@ -1914,10 +1964,47 @@
           ensureFamilyCatalogV6(fam);
           const cid = 'ch_' + Date.now();
           const ch = createEmptyChildRecord(cid, childName, birthDate);
+          const srcCh = (copyFromChildId && fam.children && fam.children[copyFromChildId]) ? fam.children[copyFromChildId] : null;
+          if (srcCh && Array.isArray(srcCh.tasks)) {
+            ch.tasks = cloneObj(srcCh.tasks);
+            if (srcCh.skillContract) {
+              ch.skillContract = { ...cloneObj(srcCh.skillContract), completedDays: 0, signed: false, signedAt: null, selfieData: null, hasSelfie: false };
+            }
+          } else {
+            const br = ch.profile.ageFilter || '8-9';
+            const defIds = EXPERT_DEFAULTS_BY_AGE[br] || EXPERT_DEFAULTS_BY_AGE['8-9'];
+            ch.tasks.forEach(t => { if (!t.isCustom) t.selected = defIds.includes(t.id); });
+          }
           fam.children[cid] = ch;
           fam.childOrder.push(cid);
-          saveState({ fast: true }); render();
-          showToast(`🧒 Добавлен профиль: ${ch.profile.childName}`);
+          // Sync new child into family catalog (rewards/consequences enabled by default for fairness)
+          if (fam.catalog) {
+            ['rewards', 'consequences'].forEach(k => {
+              (fam.catalog[k] || []).forEach(item => {
+                if (!item.enabledFor) item.enabledFor = {};
+                item.enabledFor[cid] = true;
+              });
+            });
+            (ch.tasks || []).forEach(t => {
+              let catItem = (fam.catalog.tasks || []).find(x => x.id === t.id);
+              if (!catItem) {
+                catItem = { ...cloneObj(t), enabledFor: {} };
+                fam.catalog.tasks.push(catItem);
+              }
+              if (!catItem.enabledFor) catItem.enabledFor = {};
+              catItem.enabledFor[cid] = !!t.selected;
+            });
+          }
+          if (openCustomTasks) {
+            applyActiveFromV6(fam.id, cid);
+            state.activeTab = 'more';
+            state.moreSection = 'catalog';
+            saveState({ fast: true }); render();
+            showToast(`🧒 Добавлен профиль: ${ch.profile.childName} — настройте дела`);
+          } else {
+            saveState({ fast: true }); render();
+            showToast(`🧒 Добавлен профиль: ${ch.profile.childName}`);
+          }
           return ch;
         },
         leaveCurrentFamily() {
@@ -1958,6 +2045,8 @@
             : { ...defaultObserverPerms(), ...(perms || {}) };
           const inv = {
             code,
+            kind: 'adult',
+            status: 'active',
             role: cleanRole,
             childScope: childScope === 'all' ? 'all' : (Array.isArray(childScope) ? childScope.slice() : 'all'),
             perms: cleanPerms,
@@ -1965,6 +2054,7 @@
             createdAt: now,
             expiresAt: now + INVITE_TTL_MS,
             used: false,
+            revoked: false,
             usedBy: null,
             usedAt: null
           };
@@ -1975,6 +2065,75 @@
           }
           return inv;
         },
+        createChildDeviceLink(childId) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('manageFamily')) { showToast('Только родители могут подключать устройство ребёнка'); return null; }
+          ensureFamilyAccessV6(fam);
+          const cid = (childId && fam.children && fam.children[childId]) ? childId : (state.v6 && state.v6.activeChildId) || (fam.childOrder && fam.childOrder[0]);
+          const ch = cid && fam.children && fam.children[cid];
+          const childName = (ch && ch.profile && ch.profile.childName) || 'Ребёнок';
+          const code = generateChildLinkCode();
+          const now = Date.now();
+          const inv = {
+            code,
+            kind: 'child_device',
+            status: 'active',
+            role: 'child',
+            childId: cid,
+            childName,
+            childScope: [cid],
+            perms: null,
+            createdBy: fam.localMemberId,
+            createdAt: now,
+            expiresAt: now + INVITE_TTL_MS,
+            used: false,
+            revoked: false,
+            usedBy: null,
+            usedAt: null
+          };
+          fam.invites[code] = inv;
+          saveState({ fast: true }); render();
+          if (state.familyCode && window.AchivkiCloud && typeof window.AchivkiCloud.publishCloudInvite === 'function') {
+            window.AchivkiCloud.publishCloudInvite(inv, state.familyCode).catch(() => {});
+          }
+          return inv;
+        },
+        revokeInvite(rawCode) {
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('manageFamily')) { showToast('Только родители могут отзывать приглашения'); return false; }
+          ensureFamilyAccessV6(fam);
+          const code = String(rawCode || '').trim().toUpperCase();
+          const inv = fam.invites && fam.invites[code];
+          if (inv) {
+            inv.status = 'revoked';
+            inv.revoked = true;
+            inv.revokedAt = Date.now();
+          }
+          if (window.AchivkiCloud && typeof window.AchivkiCloud.revokeCloudInvite === 'function') {
+            window.AchivkiCloud.revokeCloudInvite(code).catch(() => {});
+          }
+          saveState({ fast: true }); render();
+          showToast(`🚫 Приглашение ${code} отозвано`);
+          return true;
+        },
+        renameMember(memberId, newName) {
+          const clean = String(newName || '').trim();
+          if (!clean) { showToast('Введите имя или роль (например, Мама)'); return false; }
+          const fam = getActiveFamilyV6();
+          ensureFamilyAccessV6(fam);
+          const targetId = memberId || fam.localMemberId;
+          const m = fam.members && fam.members[targetId];
+          if (!m) return false;
+          if (targetId !== fam.localMemberId && !canCurrentUser('manageFamily')) {
+            showToast('Можно менять только своё имя');
+            return false;
+          }
+          m.name = clean;
+          m.nameUpdatedAt = Date.now();
+          saveState({ fast: true }); render();
+          showToast(`✏️ Имя обновлено: ${clean}`);
+          return true;
+        },
         redeemInviteCode(rawCode, { memberName = '', memberId = null, startOnboarding = false } = {}) {
           const code = String(rawCode || '').trim().toUpperCase();
           if (!/^INV-[A-Z0-9]{6}$/.test(code)) return { ok: false, error: 'Неверный формат кода (нужен INV-XXXXXX)' };
@@ -1982,10 +2141,12 @@
           ensureFamilyAccessV6(fam);
           const inv = fam.invites[code];
           if (!inv) return { ok: false, error: 'Код приглашения не найден' };
-          if (inv.used) return { ok: false, error: 'Этот код уже использован' };
+          if (inv.revoked || inv.status === 'revoked') return { ok: false, error: 'Приглашение было отозвано родителем' };
+          if (inv.used || inv.status === 'used') return { ok: false, error: 'Этот код уже использован' };
           if (Date.now() >= Number(inv.expiresAt || 0)) return { ok: false, error: 'Срок действия кода (24 ч) истёк' };
           const uid = memberId || ('mem_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
           inv.used = true;
+          inv.status = 'used';
           inv.usedBy = uid;
           inv.usedAt = Date.now();
           fam.members[uid] = {
@@ -2234,7 +2395,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.5.2';
+      const APP_BUILD = '6.6.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -2263,6 +2424,7 @@
       const MAX_HISTORY_ITEMS = 250;
       const DEVICE_ONLY_KEYS = ['drafts', 'introSlide', 'activeTab', 'moreSection', 'shopFilter', 'qtFilter', 'selectedDate', 'calendarYear', 'calendarMonth', 'role', 'lastCloudSyncAt', 'step'];
       const SYNC_SECTIONS = {
+        familyNameAt: ['familyName', 'familyNameUpdatedAt'],
         profileAt: ['onboardingDone', 'quickStartMode', 'profile'],
         pinAt: ['parentPin'],
         themeAt: ['theme'],
@@ -2682,26 +2844,45 @@
         function publishCloudInvite(inv, familyCode) {
           const normFam = normalizeFamilyCode(familyCode);
           const invCode = String((inv && inv.code) || '').trim().toUpperCase();
-          if (!normFam || !/^INV-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_invite' });
+          if (!normFam || !/^(INV|KID)-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_invite' });
+          const isChildDev = inv.kind === 'child_device' || invCode.startsWith('KID-');
           return init().then(ir => {
             if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
             return db.collection('invites').doc(invCode).set({
               code: invCode,
+              kind: isChildDev ? 'child_device' : 'adult',
+              status: 'active',
               familyCode: normFam,
-              role: inv.role === 'parent' ? 'parent' : 'observer',
+              role: isChildDev ? 'child' : (inv.role === 'parent' ? 'parent' : 'observer'),
+              childId: isChildDev ? (inv.childId || '') : '',
+              childName: isChildDev ? (inv.childName || '') : '',
               childScope: inv.childScope || 'all',
-              perms: inv.perms || defaultObserverPerms(),
+              perms: isChildDev ? null : (inv.perms || defaultObserverPerms()),
               createdAt: Number(inv.createdAt) || Date.now(),
               expiresAt: Number(inv.expiresAt) || (Date.now() + INVITE_TTL_MS),
               used: false,
+              revoked: false,
               createdByUid: authUid || getClientId()
             }).then(() => ({ ok: true, code: invCode })).catch(err => ({ ok: false, error: String(err && err.message || err) }));
           });
         }
 
+        function revokeCloudInvite(rawInvCode) {
+          const invCode = String(rawInvCode || '').trim().toUpperCase();
+          if (!/^(INV|KID)-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_code' });
+          return init().then(ir => {
+            if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
+            return db.collection('invites').doc(invCode).update({
+              status: 'revoked',
+              revoked: true,
+              revokedAt: Date.now()
+            }).then(() => ({ ok: true })).catch(err => ({ ok: false, error: String(err && err.message || err) }));
+          });
+        }
+
         function redeemCloudInvite(rawInvCode) {
           const invCode = String(rawInvCode || '').trim().toUpperCase();
-          if (!/^INV-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_code' });
+          if (!/^(INV|KID)-[A-Z0-9]{6}$/.test(invCode)) return Promise.resolve({ ok: false, error: 'invalid_code' });
           return init().then(ir => {
             if (!ir || !ir.ok || !db) return { ok: false, error: (ir && ir.error) || 'not_ready' };
             const invRef = db.collection('invites').doc(invCode);
@@ -2709,11 +2890,11 @@
               if (!snap || !snap.exists) return { ok: false, error: 'not_found' };
               const inv = snap.data();
               if (!inv || !inv.familyCode) return { ok: false, error: 'invalid_invite' };
-              if (inv.used) return { ok: false, error: 'already_used' };
+              if (inv.revoked || inv.status === 'revoked') return { ok: false, error: 'revoked' };
+              if (inv.used || inv.status === 'used') return { ok: false, error: 'already_used' };
               if (Date.now() >= Number(inv.expiresAt || 0)) return { ok: false, error: 'expired' };
               const famCode = normalizeFamilyCode(inv.familyCode);
               const uid = authUid || getClientId();
-              // Добавляем UID устройства в allowedUids семьи, предъявив joinInviteCode для правил Firestore
               const famRef = db.collection('families').doc(famCode);
               const updateFam = authUid
                 ? famRef.update({
@@ -2723,6 +2904,7 @@
                 : Promise.resolve();
               return updateFam.then(() => invRef.update({
                 used: true,
+                status: 'used',
                 usedByUid: uid,
                 usedAt: Date.now()
               }).catch(() => {})).then(() => ({ ok: true, invite: inv, familyCode: famCode }));
@@ -2865,6 +3047,7 @@
           getAuthUid: () => authUid,
           isTelegramMiniApp,
           publishCloudInvite,
+          revokeCloudInvite,
           redeemCloudInvite,
           getLastError: () => lastError,
           getLastSyncAt: () => lastSyncAt,
@@ -3873,6 +4056,14 @@
             }
 
             const remoteState = res.data.state;
+            if (typeof res.data.name === 'string' && res.data.name.trim()) {
+              const rDocTs = Number(res.data.nameUpdatedAt) || 0;
+              const rStTs = Number(remoteState.familyNameUpdatedAt) || 0;
+              if (!remoteState.familyName || rDocTs >= rStTs) {
+                remoteState.familyName = res.data.name.trim();
+                remoteState.familyNameUpdatedAt = Math.max(rDocTs, rStTs);
+              }
+            }
             const inlineSelfies = extractInlineSelfies(remoteState);
             if (inlineSelfies.routine || inlineSelfies.skill) handleInlineSelfiesMigration(code, inlineSelfies);
 
@@ -3931,6 +4122,14 @@
           return;
         }
         const remoteState = snap.data.state;
+        if (typeof snap.data.name === 'string' && snap.data.name.trim()) {
+          const rDocTs = Number(snap.data.nameUpdatedAt) || 0;
+          const rStTs = Number(remoteState.familyNameUpdatedAt) || 0;
+          if (!remoteState.familyName || rDocTs >= rStTs) {
+            remoteState.familyName = snap.data.name.trim();
+            remoteState.familyNameUpdatedAt = Math.max(rDocTs, rStTs);
+          }
+        }
         const inlineSelfies = extractInlineSelfies(remoteState);
         if (inlineSelfies.routine || inlineSelfies.skill) handleInlineSelfiesMigration(code, inlineSelfies);
 
@@ -4290,7 +4489,7 @@
                 <div class="card col mt-3" style="gap:8px;padding:12px 14px;">
                   <div class="grid-2" style="gap:8px;">
                     <button type="button" onclick="App.openAccountModal({ focusEmail: true })" class="btn btn-setup btn-sm">🔐 Взрослым: войти / создать</button>
-                    <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-sm">🧒 Ребёнку: код устройства</button>
+                    <button type="button" onclick="App.openJoinFamilyModal({ mode: 'child' })" class="btn btn-soft btn-sm">🧒 Я ребёнок / По коду</button>
                   </div>
                   <div class="txt-muted" style="font-size:12.5px;text-align:center;line-height:1.4;">Чтобы подключиться к уже существующей семье, попросите у родителя одноразовую ссылку-приглашение — вручную подключиться самому нельзя.</div>
                 </div>
@@ -4312,6 +4511,17 @@
                 <h2 class="h2 mb-2">Знакомство</h2>
                 <p class="txt-info txt-muted mb-4">Введите имя и дату рождения ребёнка — мы подберём дела по возрасту.</p>
                 <div class="col mb-4">
+                  <div>
+                    <label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Название семьи <span class="txt-muted" style="font-weight:600;font-size:13px;">(необязательно)</span></label>
+                    <input type="text" id="prof-family-name" class="input" value="${escapeHtml((getActiveFamilyV6() && getActiveFamilyV6().name !== 'Наша семья' ? getActiveFamilyV6().name : '') || state.familyName || '')}" placeholder="Например, Семья Горбуновых" oninput="App.setOnboardingFamilyName(this.value)" />
+                  </div>
+                  <div>
+                    <label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Как вас называть в семье? <span class="txt-muted" style="font-weight:600;font-size:13px;">(необязательно)</span></label>
+                    <input type="text" id="prof-parent-name" class="input" value="${escapeHtml((getCurrentMemberV6() && getCurrentMemberV6().name !== 'Родитель' ? getCurrentMemberV6().name : '') || '')}" placeholder="Например, Мама или Евгения" oninput="App.setOnboardingParentName(this.value)" />
+                    <div class="chip-row mt-2">
+                      ${['Мама', 'Папа'].map(preset => `<button type="button" class="chip" onclick="const el=document.getElementById('prof-parent-name');if(el){el.value='${preset}';App.setOnboardingParentName('${preset}');}">${preset}</button>`).join('')}
+                    </div>
+                  </div>
                   <div>
                     <label class="txt-info fw-bold" style="display:block;margin-bottom:6px;">Имя ребёнка <span style="color:var(--rose);">*</span></label>
                     <input type="text" id="prof-name" class="input" value="${escapeHtml(p.childName)}" placeholder="Например, Егор" oninput="App.setName(this.value)" />
@@ -4701,10 +4911,17 @@
             <div class="row" style="gap:5px;"><span class="badge-pill">🪙 ${state.tokens}</span><span class="badge-pill">🔥 ${state.streak}</span><span class="badge-pill">🧊 ${state.freezesOwned}</span><button type="button" onclick="App.cycleTheme()" class="icon-btn" style="width:36px;height:36px;font-size:16px;" title="Тема">${themeIcon}</button></div>
           </header>
           <div class="role-bar">
-            <div class="role-switch" role="tablist">
-              <button type="button" onclick="App.requestRoleSwitch('child')" class="role-btn ${isChild?'active-child':''}"><span>🧒 Ребёнок</span></button>
-              <button type="button" onclick="App.requestRoleSwitch('parent')" class="role-btn ${!isChild?'active-parent':''}"><span>👤 Родитель${state.parentPin.enabled && isChild ? ' 🔒' : ''}</span>${pending>0?`<span class="notif-badge">${pending}</span>`:''}</button>
-            </div>
+            ${AchivkiAPI.isChildTabletMode() ? `
+              <div class="row-between" style="padding:2px 4px;">
+                <span class="badge-pill" style="background:var(--accent-soft);color:var(--accent-text);">🧒 Устройство ребёнка</span>
+                <button type="button" onclick="App.exitChildTabletModeUI()" class="btn btn-soft btn-xs">🔐 Взрослый режим</button>
+              </div>
+            ` : `
+              <div class="role-switch" role="tablist">
+                <button type="button" onclick="App.requestRoleSwitch('child')" class="role-btn ${isChild?'active-child':''}"><span>🧒 Ребёнок</span></button>
+                <button type="button" onclick="App.requestRoleSwitch('parent')" class="role-btn ${!isChild?'active-parent':''}"><span>👤 Родитель${state.parentPin.enabled && isChild ? ' 🔒' : ''}</span>${pending>0?`<span class="notif-badge">${pending}</span>`:''}</button>
+              </div>
+            `}
           </div>
           <main class="main-content">${content}</main>
           <nav class="bottom-nav">
@@ -5056,7 +5273,7 @@
           }
           const members = Object.values(fam.members).filter(m => !m.revoked);
           const pendingDels = (fam.pendingDeletions || []).filter(r => r.status === 'pending');
-          const activeInvites = Object.values(fam.invites || {}).filter(inv => !inv.used && Date.now() < Number(inv.expiresAt || 0));
+          const activeInvites = Object.values(fam.invites || {}).filter(inv => !inv.used && !inv.revoked && inv.status !== 'revoked' && inv.status !== 'used' && Date.now() < Number(inv.expiresAt || 0));
           return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
             <div class="row-between mb-3"><h2 class="h2">👥 Управление семьёй</h2><button type="button" onclick="App.openCreateInviteModal()" class="btn btn-setup btn-xs">+ Пригласить</button></div>
             <div class="col" style="gap:12px;">
@@ -5064,15 +5281,36 @@
                 <div><div class="fw-extra">🧒 Дети в семье (${fam.childOrder.length})</div><div class="txt-muted" style="font-size:13px;">${escapeHtml(fam.childOrder.map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок').join(', '))}</div></div>
                 <button type="button" onclick="App.openAddChildModal()" class="btn btn-soft btn-xs">+ Ребёнок</button>
               </div>
-              ${activeInvites.length ? `<div class="card col" style="gap:6px;border-color:var(--sky);background:var(--sky-soft);"><div class="fw-extra" style="font-size:13px;color:var(--sky-text);">🎟️ Активные инвайт-коды (24 ч, одноразовые)</div>${activeInvites.map(inv => `<div class="row-between info-flat" style="padding:8px 10px;"><span class="fw-extra" style="font-family:ui-monospace,monospace;">${escapeHtml(inv.code)}</span><span class="txt-muted" style="font-size:12.5px;">${inv.role==='parent'?'Родитель':'Наблюдатель'}</span><button type="button" onclick="App.copyInviteCode('${inv.code}')" class="btn btn-soft btn-xs">📋</button></div>`).join('')}</div>` : ''}
+              ${activeInvites.length ? `<div class="card col" style="gap:8px;border-color:var(--sky);background:var(--sky-soft);"><div class="fw-extra" style="font-size:13px;color:var(--sky-text);">🎟️ Активные приглашения (одноразовые)</div>${activeInvites.map(inv => {
+                const isKid = inv.kind === 'child_device' || String(inv.code||'').startsWith('KID-');
+                const roleTxt = isKid ? `🧒 Ребёнок (${escapeHtml(inv.childName || 'устройство')})` : (inv.role === 'parent' ? '👤 Родитель' : '👀 Наблюдатель');
+                const ttlTxt = formatInviteCountdown(inv.expiresAt);
+                return `<div class="info-flat col" style="padding:10px 12px;gap:6px;">
+                  <div class="row-between">
+                    <span class="fw-extra" style="font-family:ui-monospace,monospace;font-size:15px;">${escapeHtml(inv.code)}</span>
+                    <span class="txt-muted fw-bold" style="font-size:12px;">⏳ ${escapeHtml(ttlTxt)}</span>
+                  </div>
+                  <div class="row-between">
+                    <span class="txt-muted" style="font-size:12.5px;">${roleTxt}</span>
+                    <div class="row" style="gap:6px;">
+                      <button type="button" onclick="App.copyInviteCode('${escapeHtml(inv.code)}')" class="btn btn-soft btn-xs" title="Скопировать код">📋 Код</button>
+                      <button type="button" onclick="App.copyInviteLink('${escapeHtml(inv.code)}', ${isKid ? 'true' : 'false'})" class="btn btn-soft btn-xs" title="Скопировать ссылку">🔗</button>
+                      <button type="button" onclick="AchivkiAPI.revokeInvite('${escapeHtml(inv.code)}')" class="btn btn-rose btn-xs" title="Отозвать приглашение">✕</button>
+                    </div>
+                  </div>
+                </div>`;
+              }).join('')}</div>` : ''}
               ${members.map(m => {
                 const isObs = m.role === 'observer';
                 const isSelf = m.id === fam.localMemberId;
                 const p = m.perms || defaultObserverPerms();
                 return `<div class="card col" style="gap:10px;">
                   <div class="row-between">
-                    <div><div class="fw-extra">${escapeHtml(m.name)} ${isSelf ? '(вы)' : ''}</div><div class="txt-muted fw-bold" style="font-size:12.5px;">${isObs ? '👀 Наблюдатель' : '👤 Родитель'} · ${m.childScope === 'all' ? 'Все дети' : `Детей: ${(m.childScope||[]).length}`}</div></div>
-                    ${!isSelf ? `<button type="button" onclick="AchivkiAPI.revokeMemberAccess('${m.id}')" class="btn btn-rose btn-xs">Отозвать</button>` : ''}
+                    <div style="min-width:0;"><div class="fw-extra">${escapeHtml(m.name)} ${isSelf ? '(вы)' : ''}</div><div class="txt-muted fw-bold" style="font-size:12.5px;">${isObs ? '👀 Наблюдатель' : '👤 Родитель'} · ${m.childScope === 'all' ? 'Все дети' : `Детей: ${(m.childScope||[]).length}`}</div></div>
+                    <div class="row" style="gap:6px;flex-shrink:0;">
+                      <button type="button" onclick="App.openRenameMemberModal('${escapeHtml(m.id)}')" class="btn btn-soft btn-xs" title="Изменить имя">✏️</button>
+                      ${!isSelf ? `<button type="button" onclick="AchivkiAPI.revokeMemberAccess('${m.id}')" class="btn btn-rose btn-xs">Отозвать</button>` : ''}
+                    </div>
                   </div>
                   ${isObs ? `<div class="col" style="gap:8px;padding-top:6px;border-top:1px solid var(--border);">
                     <div class="row-between"><span class="txt-info">Отметка дел и итоги дня</span><button type="button" onclick="App.toggleObsPerm('${m.id}','dailyOps')" class="toggle-switch ${p.dailyOps?'on':''}"><span class="toggle-knob"></span></button></div>
@@ -5088,8 +5326,8 @@
               <div class="card col" style="gap:8px;">
                 <div class="fw-extra txt-muted" style="font-size:13px;">Опасная зона (только родители)</div>
                 <div class="grid-2">
-                  <button type="button" onclick="AchivkiAPI.requestDeletion('child', '${escapeHtml(state.v6.activeChildId)}')" class="btn btn-soft btn-xs">Удалить ребёнка</button>
-                  <button type="button" onclick="AchivkiAPI.requestDeletion('family', '${fam.id}')" class="btn btn-rose btn-xs">Удалить семью</button>
+                  <button type="button" onclick="App.confirmDeletionModal('child', '${escapeHtml(state.v6.activeChildId)}')" class="btn btn-soft btn-xs">Удалить ребёнка</button>
+                  <button type="button" onclick="App.confirmDeletionModal('family', '${escapeHtml(fam.id)}')" class="btn btn-rose btn-xs">Удалить семью</button>
                 </div>
               </div>
             </div>`;
@@ -5205,7 +5443,7 @@
           const syncedTxt = state.lastCloudSyncAt ? formatSyncTime(state.lastCloudSyncAt) : '';
           return `
             <button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
-            <div class="row-between mb-3"><h2 class="h2">🔑 Код семьи</h2><span class="badge-pill" style="font-size:12px;">Версия ${APP_BUILD}</span></div>
+            <div class="row-between mb-3"><h2 class="h2">☁️ Облако и синхронизация</h2><span class="badge-pill" style="font-size:12px;">v${APP_BUILD}</span></div>
             <div class="card col mb-4" style="gap:10px;">
               <div class="h3">✏️ Название семьи и имена детей</div>
               <div class="col" style="gap:6px;">
@@ -5228,35 +5466,39 @@
               </div>
             </div>
             ${code ? `
-              <div class="card col mb-4" style="text-align:center;border-color:var(--setup);background:var(--setup-soft);">
-                <div class="txt-muted fw-bold" style="font-size:13.5px;">Ваш код для других устройств</div>
-                <div style="font-size:28px;font-weight:800;letter-spacing:2px;color:var(--setup-text);padding:6px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(code)}</div>
-                <button type="button" onclick="App.copyFamilyCode()" class="btn btn-setup btn-sm btn-full">📋 Скопировать код</button>
-                <div id="cloud-live-status" class="fw-bold" style="font-size:13.5px;margin-top:2px;">${escapeHtml(getLiveStatusText())}</div>
+              <div class="card col mb-4" style="text-align:center;border-color:var(--accent);background:var(--accent-soft);">
+                <div id="cloud-live-status" class="fw-extra" style="font-size:15px;">${escapeHtml(getLiveStatusText())}</div>
                 <div id="cloud-last-sync-txt" class="txt-muted" style="font-size:12.5px;">${lastServerAckAt ? `Последний ответ сервера: ${escapeHtml(formatSyncTime(new Date(lastServerAckAt).toISOString()))}` : (syncedTxt ? `Последний обмен: ${escapeHtml(syncedTxt)}` : 'Ответа сервера ещё не было')}${isDirty() ? ' · есть неотправленные изменения' : (hasMediaDirty() ? ' · фото в очереди' : '')}</div>
               </div>
               <div class="card col mb-4" style="gap:10px;border-color:var(--setup);background:var(--setup-soft);">
-                <div class="fw-extra" style="color:var(--setup-text);">🎟️ Пригласить второго родителя или наблюдателя</div>
-                <div class="txt-info" style="font-size:14px;">Чтобы подключить маму, папу, бабушку или няню, создайте одноразовый код <strong>INV-XXXXXX</strong> (действует 24 часа) и выберите роль и права.</div>
+                <div class="fw-extra" style="color:var(--setup-text);">🎟️ Пригласить взрослого или подключить ребёнка</div>
+                <div class="txt-info" style="font-size:14px;">Взрослым выдаётся одноразовая ссылка/код <strong>INV-XXXXXX</strong> с выбранной ролью и правами, а ребёнку — отдельный код <strong>KID-XXXXXX</strong> для детского устройства.</div>
                 <div class="grid-2">
-                  <button type="button" onclick="App.openCreateInviteModal()" class="btn btn-setup btn-sm">+ Создать INV-код</button>
-                  <button type="button" onclick="App.setMore('family_mgmt')" class="btn btn-soft btn-sm">👥 Управление семьёй</button>
+                  <button type="button" onclick="App.openCreateInviteModal()" class="btn btn-setup btn-sm">+ Пригласить взрослого</button>
+                  <button type="button" onclick="App.openChildDeviceGuideModal()" class="btn btn-sky btn-sm">🧒 Устройство ребёнка</button>
                 </div>
+                <button type="button" onclick="App.setMore('family_mgmt')" class="btn btn-soft btn-sm btn-full">👥 Участники и активные инвайты</button>
               </div>
-              <div class="info-flat info-sky mb-4" style="font-size:14.5px;">
-                На втором телефоне откройте стартовый экран и нажмите <strong>«У нас уже есть код семьи»</strong> — там можно ввести одноразовый код <strong>INV-XXXXXX</strong>. После подключения всё синхронизируется само за 1–2 секунды.
-              </div>
-              <div class="col">
+              <div class="col mb-4">
                 <button type="button" id="btn-cloud-push" onclick="App.pushFamilyToCloudUI()" class="btn btn-accent btn-full" ${cloudBusy?'disabled':''}>${cloudBusy?'Сохраняем…':'☁️ Сохранить сейчас'}</button>
                 <button type="button" id="btn-cloud-pull" onclick="App.pullFamilyFromCloudUI()" class="btn btn-soft btn-full btn-sm" ${cloudBusy?'disabled':''}>🔄 Подтянуть сейчас</button>
-                <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14px;padding:8px;">Войти по другому коду семьи / INV-коду</button>
-                <button type="button" onclick="App.openChildDeviceGuideModal()" class="btn btn-sky btn-full btn-sm">📲 Как установить на устройство ребёнка</button>
+                <button type="button" onclick="App.openJoinFamilyModal()" class="btn-link" style="font-size:14px;padding:8px;">Подключиться к другой семье по коду приглашения</button>
               </div>
+              <details class="method-acc">
+                <summary><span>🛠️ Для поддержки / диагностика</span><span class="acc-chevron">▼</span></summary>
+                <div class="method-acc-body">
+                  <div class="txt-muted" style="font-size:13px;">Внутренний идентификатор семьи в облаке (нужен только для техподдержки):</div>
+                  <div class="row-between info-flat" style="padding:10px 12px;">
+                    <span class="fw-extra" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;">${escapeHtml(code)}</span>
+                    <button type="button" onclick="App.copyFamilyCode()" class="btn btn-soft btn-xs">📋 Скопировать</button>
+                  </div>
+                </div>
+              </details>
             ` : `
-              <div class="info-flat mb-4">Создайте короткий код (вида <strong>ACH-XXXXXX</strong>), чтобы открыть ваш профиль, дела и договор на другом телефоне.</div>
+              <div class="info-flat mb-4">Включите облачную синхронизацию, чтобы сохранять семью в вашем аккаунте и приглашать близких.</div>
               <div class="col">
-                <button type="button" id="btn-cloud-create" onclick="App.createFamilyCodeUI()" class="btn btn-setup btn-full" ${cloudBusy?'disabled':''}>${cloudBusy?'Создаём…':'✨ Создать код семьи и сохранить'}</button>
-                <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-full btn-sm">У нас уже есть код семьи</button>
+                <button type="button" id="btn-cloud-create" onclick="App.createFamilyCodeUI()" class="btn btn-setup btn-full" ${cloudBusy?'disabled':''}>${cloudBusy?'Включаем…':'☁️ Включить облако и сохранить'}</button>
+                <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-full btn-sm">Подключиться по коду приглашения</button>
               </div>
             `}`;
         }
@@ -5276,7 +5518,7 @@
           <div class="card col mb-3" style="gap:8px;">
             <div class="row-between">
               <div class="h3">✏️ Семья и дети</div>
-              <button type="button" onclick="App.setMore('family')" class="btn-link" style="font-size:13px;padding:0;color:var(--setup-text);">Код и облако →</button>
+              <button type="button" onclick="App.openRenameMemberModal()" class="btn-link" style="font-size:13px;padding:0;color:var(--setup-text);">✏️ Моё имя: ${escapeHtml((curMem && curMem.name) || (isObserver ? 'Наблюдатель' : 'Родитель'))}</button>
             </div>
             <div class="row" style="gap:8px;">
               <input id="quick-fam-rename-in" type="text" class="input input-sm" value="${escapeHtml(famName)}" placeholder="Название семьи" />
@@ -5318,7 +5560,7 @@
               const isLinked = !!(au && !au.isAnonymous);
               return `<button type="button" onclick="App.openAccountModal()" class="card row-between" style="text-align:left;${isLinked?'border-color:var(--accent);background:var(--accent-soft);':'border-color:var(--amber);background:var(--amber-soft);'}"><div class="row"><span style="font-size:24px;">${isLinked?'🛡️':'👤'}</span><div><div class="fw-bold">${isLinked?'Аккаунт привязан':'Привязать аккаунт (Google / Почта)'}</div><div class="txt-muted" style="font-size:13px;">${isLinked?escapeHtml(au.email || 'Данные защищены'):'Чтобы не потерять данные при смене телефона'}</div></div></div><span class="badge-pill" style="${isLinked?'background:var(--surface);color:var(--accent-text);':'background:var(--surface);color:var(--amber-text);'}">${isLinked?'Открыть':'Войти'}</span></button>`;
             })()}
-            <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">🔑</span><div><div class="fw-bold">Код семьи</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${escapeHtml(state.familyCode)} · ${getShortSyncInfo().label || 'подключение'}`:'Создать для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Создать'}</span></button>
+            <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">☁️</span><div><div class="fw-bold">Облако и синхронизация</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${getShortSyncInfo().label || 'подключение'}`:'Включить сохранение в облаке'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Включить'}</span></button>
             <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
             <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">Напоминания, Telegram и тема</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.setMore('method')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🧠</span><span class="fw-bold">О методе и источниках</span></div><span class="txt-muted fw-extra">→</span></button>
@@ -5784,51 +6026,70 @@
             render();
           }).catch(() => { cloudBusy = false; showToast('Не удалось загрузить данные'); render(); });
         },
-        openJoinFamilyModal() {
+        openJoinFamilyModal(opts) {
+          const isChild = !!(opts && opts.mode === 'child');
+          const prefill = (opts && opts.prefillCode) ? String(opts.prefillCode).trim().toUpperCase() : '';
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
-            <div class="row-between"><h3 class="h3">🔑 Вход по коду семьи</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-            <p class="txt-info txt-muted">Введите код из раздела <strong>«Ещё → Код семьи»</strong> на первом устройстве:</p>
-            <input id="join-family-input" type="text" class="input" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ACH-4K7M2P" style="text-align:center;font-size:20px;letter-spacing:1.5px;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;" onkeydown="if(event.key==='Enter'){App.submitJoinFamily();}" />
+            <div class="row-between"><h3 class="h3">${isChild ? '🧒 Подключить устройство ребёнка' : '🎟️ Подключиться по коду приглашения'}</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <p class="txt-info txt-muted">${isChild ? 'Введите одноразовый код <strong>KID-XXXXXX</strong>, который родитель создал в разделе «Устройство ребёнка»:' : 'Введите одноразовый код приглашения <strong>INV-XXXXXX</strong> от родителя (или код <strong>KID-XXXXXX</strong> для устройства ребёнка):'}</p>
+            <input id="join-family-input" type="text" class="input" maxlength="20" value="${escapeHtml(prefill)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${isChild ? 'KID-XXXXXX' : 'INV-XXXXXX'}" style="text-align:center;font-size:20px;letter-spacing:1.5px;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;" onkeydown="if(event.key==='Enter'){App.submitJoinFamily();}" />
+            ${!isChild ? `
+              <div class="col" style="gap:6px;">
+                <label class="txt-muted fw-bold" style="font-size:12.5px;">Как вас называть в этой семье? (необязательно)</label>
+                <input id="join-member-name" type="text" class="input input-sm" placeholder="Например: Мама, Папа, Бабушка" />
+                <div class="chip-row">
+                  ${['Мама', 'Папа', 'Бабушка', 'Дедушка', 'Няня'].map(pr => `<button type="button" class="chip" style="padding:5px 10px;font-size:12.5px;" onclick="const el=document.getElementById('join-member-name');if(el)el.value='${pr}';">${pr}</button>`).join('')}
+                </div>
+              </div>
+            ` : ''}
             <div id="join-family-err" class="err-msg" style="margin-top:0;min-height:18px;"></div>
-            <button type="button" id="btn-join-family" onclick="App.submitJoinFamily()" class="btn btn-setup btn-full">Подключить семью</button>
+            <button type="button" id="btn-join-family" onclick="App.submitJoinFamily()" class="btn btn-setup btn-full">${isChild ? 'Подключить профиль ребёнка' : 'Подключиться'}</button>
           </div></div>`;
-          setTimeout(() => { const inp = document.getElementById('join-family-input'); if (inp) inp.focus(); }, 60);
+          setTimeout(() => { const inp = document.getElementById('join-family-input'); if (inp && !prefill) inp.focus(); }, 60);
         },
         submitJoinFamily() {
           if (cloudBusy) return;
           const inp = document.getElementById('join-family-input');
+          const nameInp = document.getElementById('join-member-name');
           const errEl = document.getElementById('join-family-err');
           const btn = document.getElementById('btn-join-family');
           const raw = inp ? inp.value : '';
+          const memberName = nameInp ? nameInp.value.trim() : '';
           const upperRaw = String(raw || '').trim().toUpperCase();
-          if (/^INV-[A-Z0-9]{6}$/.test(upperRaw)) {
-            const localRes = AchivkiAPI.redeemInviteCode(upperRaw, { startOnboarding: true });
-            if (localRes && localRes.ok) {
-              closeModal(); playGentleChime(); showToast(`🟢 Приглашение ${upperRaw} активировано!`);
-              return;
+          if (/^(INV|KID)-[A-Z0-9]{6}$/.test(upperRaw)) {
+            const isKid = upperRaw.startsWith('KID-');
+            if (!isKid) {
+              const localRes = AchivkiAPI.redeemInviteCode(upperRaw, { memberName, startOnboarding: true });
+              if (localRes && localRes.ok) {
+                closeModal(); playGentleChime(); showToast(`🟢 Приглашение ${upperRaw} активировано!`);
+                return;
+              }
             }
             if (errEl) errEl.textContent = '';
             cloudBusy = true;
-            if (btn) { btn.disabled = true; btn.textContent = 'Проверяем приглашение…'; }
+            if (btn) { btn.disabled = true; btn.textContent = 'Проверяем код…'; }
             AchivkiCloud.redeemCloudInvite(upperRaw).then(cRes => {
               if (!cRes || !cRes.ok) {
                 cloudBusy = false;
-                if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
-                const errMap = { not_found: 'Код приглашения не найден', already_used: 'Этот код уже использован', expired: 'Срок действия кода (24 ч) истёк' };
-                if (errEl) errEl.textContent = errMap[cRes && cRes.error] || (localRes && localRes.error) || 'Не удалось применить код';
+                if (btn) { btn.disabled = false; btn.textContent = 'Подключиться'; }
+                const errMap = { not_found: 'Код не найден', already_used: 'Этот код уже использован', expired: 'Срок действия кода (24 ч) истёк', revoked: 'Приглашение было отозвано родителем' };
+                if (errEl) errEl.textContent = errMap[cRes && cRes.error] || 'Не удалось применить код';
                 return;
               }
               cloudBusy = false;
+              if (isKid || (cRes.invite && cRes.invite.kind === 'child_device')) {
+                return App._applyChildDeviceLink(upperRaw, cRes, btn, errEl);
+              }
               const hasExistingFamily = !!(state.onboardingDone && (state.familyCode || (state.v6 && state.v6.familyOrder && state.v6.familyOrder.length > 0 && (state.profile && (state.profile.childName || '').trim()))));
               if (hasExistingFamily) {
-                window._pendingInviteJoin = { upperRaw, cRes };
-                App.openConfirmAddInvitedFamilyModal(upperRaw, cRes);
+                window._pendingInviteJoin = { upperRaw, cRes, memberName };
+                App.openConfirmAddInvitedFamilyModal(upperRaw, cRes, memberName);
                 return;
               }
-              return App._applyInvitedFamilyToCabinet(upperRaw, cRes, btn, errEl);
+              return App._applyInvitedFamilyToCabinet(upperRaw, cRes, btn, errEl, memberName);
             }).catch(() => {
               cloudBusy = false;
-              if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключиться'; }
               if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
             });
             return;
@@ -5836,7 +6097,7 @@
           const norm = AchivkiCloud.normalizeFamilyCode(raw);
           if (inp && norm) inp.value = norm;
           if (!norm || norm.length < 6) {
-            if (errEl) errEl.textContent = 'Введите код вида ACH-4K7M2P';
+            if (errEl) errEl.textContent = 'Введите одноразовый код приглашения INV-XXXXXX или KID-XXXXXX';
             return;
           }
           if (errEl) errEl.textContent = '';
@@ -5847,14 +6108,14 @@
             if (res && res.ok && res.exists) {
               closeModal();
               playGentleChime();
-              showToast(`🟢 Семья ${res.code} подключена!`);
+              showToast(`🟢 Семья подключена!`);
               return;
             }
-            if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+            if (btn) { btn.disabled = false; btn.textContent = 'Подключиться'; }
             if (errEl) errEl.textContent = (res && res.message) || 'Не удалось найти семью';
           }).catch(() => {
             cloudBusy = false;
-            if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+            if (btn) { btn.disabled = false; btn.textContent = 'Подключиться'; }
             if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
           });
         },
@@ -6386,35 +6647,56 @@ service cloud.firestore {
           state.activeTab = 'more'; state.moreSection = 'menu'; state.step = 'done';
           closeModal(); saveState({ skipCloud: true }); render(); showToast('Изменения отменены');
         },
-        openChildDeviceGuideModal() {
-          const siteUrl = 'https://jane4gorbunova.github.io/achivki/';
-          const code = state.familyCode || '';
+        openChildDeviceGuideModal(generatedInv) {
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          const kids = (fam && fam.childOrder || []).map(cid => fam.children[cid]).filter(Boolean);
+          const activeCid = state.v6 && state.v6.activeChildId;
+          const hasCloud = !!state.familyCode;
+          const inv = generatedInv || null;
+          const linkUrl = inv ? buildInviteLinkUrl(inv.code, true) : '';
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
-            <div class="row-between"><h3 class="h3">📲 Установка на устройство ребёнка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-            <div class="info-flat info-sky" style="font-size:14px;">Telegram ребёнку не нужен — «Ачивки» открываются в браузере и сохраняются иконкой на главный экран.</div>
-            <div class="card col" style="gap:8px;padding:12px;">
-              <div class="fw-bold" style="font-size:13.5px;">1. Откройте ссылку на планшете или телефоне ребёнка</div>
-              <div class="row-between" style="gap:8px;">
-                <code style="font-size:12.5px;word-break:break-all;color:var(--link-color);">${siteUrl}</code>
-                <button type="button" onclick="App.copySiteLink()" class="btn btn-soft btn-xs" style="flex-shrink:0;">📋</button>
+            <div class="row-between"><h3 class="h3">📲 Подключить устройство ребёнка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="info-flat info-sky" style="font-size:14px;">Telegram ребёнку не нужен — откройте ссылку в браузере на его телефоне/планшете и вынесите ярлык на главный экран. Устройство закрепится в детском режиме, а выход во взрослый режим защищён вашим PIN-кодом.</div>
+            ${hasCloud ? `
+              <div class="card col" style="gap:10px;padding:14px;border-color:var(--setup);background:var(--setup-soft);">
+                <div class="fw-extra" style="font-size:14px;color:var(--setup-text);">1. Выпустите одноразовый код для ребёнка (24 ч)</div>
+                ${kids.length > 1 ? `
+                  <select id="kid-link-child-sel" class="input input-sm">
+                    ${kids.map(k => `<option value="${escapeHtml(k.id)}" ${k.id === activeCid ? 'selected' : ''}>${escapeHtml((k.profile && k.profile.childName) || 'Ребёнок')}</option>`).join('')}
+                  </select>
+                ` : `<input id="kid-link-child-sel" type="hidden" value="${escapeHtml(activeCid || '')}" />`}
+                ${inv ? `
+                  <div class="row-between" style="background:var(--surface);padding:10px 12px;border-radius:14px;border:1.5px solid var(--border);">
+                    <div>
+                      <div style="font-size:20px;font-weight:800;letter-spacing:1.5px;color:var(--setup-text);font-family:ui-monospace,monospace;">${escapeHtml(inv.code)}</div>
+                      <div class="txt-muted" style="font-size:12px;">Для: ${escapeHtml(inv.childName || 'Ребёнок')} · ⏳ ${escapeHtml(formatInviteCountdown(inv.expiresAt))}</div>
+                    </div>
+                    <button type="button" onclick="App.copyInviteCode('${escapeHtml(inv.code)}')" class="btn btn-setup btn-xs">📋 Код</button>
+                  </div>
+                  <button type="button" onclick="App.copyInviteLink('${escapeHtml(inv.code)}', true)" class="btn btn-sky btn-sm btn-full">🔗 Скопировать прямую ссылку</button>
+                ` : `
+                  <button type="button" onclick="App.generateChildDeviceLinkUI()" class="btn btn-setup btn-sm btn-full">✨ Выпустить код KID-XXXXXX</button>
+                `}
               </div>
-            </div>
-            <div class="card col" style="gap:6px;padding:12px;">
-              <div class="fw-bold" style="font-size:13.5px;">2. Вынесите иконку на главный экран</div>
-              <div class="txt-muted" style="font-size:13.5px;">• <strong>Android (Chrome):</strong> меню ⋮ справа сверху → «Добавить на главный экран» (или «Установить приложение»).</div>
-              <div class="txt-muted" style="font-size:13.5px;">• <strong>iPad / iPhone (Safari):</strong> кнопка «Поделиться» (квадрат со стрелкой) → «На экран „Домой“».</div>
-            </div>
-            <div class="card col" style="gap:8px;padding:12px;">
-              <div class="fw-bold" style="font-size:13.5px;">3. Войдите по вашему коду семьи</div>
-              <div class="txt-muted" style="font-size:13.5px;">Откройте новую иконку → «Начать» → «У нас уже есть код семьи» и введите:</div>
-              ${code ? `<div class="row-between" style="background:var(--setup-soft);padding:8px 12px;border-radius:12px;"><strong style="font-size:18px;letter-spacing:1.5px;color:var(--setup-text);font-family:ui-monospace,monospace;">${escapeHtml(code)}</strong><button type="button" onclick="App.copyFamilyCode()" class="btn btn-setup btn-xs">Скопировать</button></div>` : `<div class="info-flat info-amber" style="padding:8px 10px;font-size:13px;">Сначала создайте код в разделе «Ещё → Код семьи».</div>`}
-            </div>
-            <div class="card col" style="gap:6px;padding:12px;">
-              <div class="fw-bold" style="font-size:13.5px;">4. Включите режим «Ребёнок»</div>
-              <div class="txt-muted" style="font-size:13.5px;">На устройстве ребёнка переключите верхнюю кнопку на <strong>«Ребёнок»</strong>. Чтобы он не переключался обратно, задайте 4-значный PIN в «Ещё → PIN-код родителя».</div>
-            </div>
-            <button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm">Понятно</button>
+              <div class="card col" style="gap:6px;padding:12px;">
+                <div class="fw-bold" style="font-size:13.5px;">2. На устройстве ребёнка</div>
+                <div class="txt-muted" style="font-size:13.5px;">Откройте прямую ссылку или нажмите на стартовом экране <strong>«🧒 Я ребёнок / По коду»</strong> и введите код <strong>KID-XXXXXX</strong>.</div>
+                <div class="txt-muted" style="font-size:13px;">• <strong>Android (Chrome):</strong> ⋮ → «Добавить на главный экран».<br/>• <strong>iPad / iPhone (Safari):</strong> «Поделиться» → «На экран „Домой“».</div>
+              </div>
+            ` : `
+              <div class="info-flat info-amber" style="font-size:14px;">Сначала включите облачную синхронизацию в разделе <strong>«Ещё → Облако и синхронизация»</strong>.</div>
+            `}
+            <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-full btn-sm">Закрыть</button>
           </div></div>`;
+        },
+        generateChildDeviceLinkUI() {
+          const cid = document.getElementById('kid-link-child-sel')?.value || (state.v6 && state.v6.activeChildId);
+          const inv = AchivkiAPI.createChildDeviceLink(cid);
+          if (inv) {
+            this.openChildDeviceGuideModal(inv);
+            showToast(`🧒 Код ${inv.code} создан (действует 24 ч)`);
+          }
         },
         copySiteLink() { copyTextSafe('https://jane4gorbunova.github.io/achivki/', 'Ссылка скопирована 📋'); },
 
@@ -6553,7 +6835,7 @@ service cloud.firestore {
             ${!isTablet ? `
               <hr style="border:none;border-top:1px solid var(--border);margin:4px 0;" />
               <div class="col" style="gap:8px;">
-                <button type="button" onclick="App.closeModal();App.openJoinFamilyModal()" class="btn btn-setup btn-sm btn-full">+ Подключиться по коду (INV / ACH)</button>
+                <button type="button" onclick="App.closeModal();App.openJoinFamilyModal()" class="btn btn-setup btn-sm btn-full">+ Подключиться по коду приглашения</button>
                 <div class="grid-2">
                   ${canCurrentUser('manageFamily') ? `<button type="button" onclick="App.openAddChildModal()" class="btn btn-soft btn-sm">+ Ребёнок</button>` : ''}
                   <button type="button" onclick="App.openCreateFamilyModal()" class="btn btn-soft btn-sm" style="${canCurrentUser('manageFamily') ? '' : 'grid-column:span 2;'}">+ Новая семья</button>
@@ -6571,33 +6853,149 @@ service cloud.firestore {
           this.closeModal();
           this.requireParentPinIfNeeded(() => { AchivkiAPI.switchProfile(familyId, childId); }, '🔐 Введите PIN для переключения');
         },
+        setOnboardingFamilyName(val) {
+          const clean = String(val || '').trim();
+          const now = Date.now();
+          state.familyName = clean;
+          state.familyNameUpdatedAt = now;
+          if (!state._syncMeta) state._syncMeta = {};
+          state._syncMeta.familyNameAt = now;
+          const fam = getActiveFamilyV6();
+          if (fam && clean) { fam.name = clean; fam.nameUpdatedAt = now; }
+          saveState({ skipCloud: true });
+        },
         openCreateFamilyModal() {
+          migrateStateToV6();
+          const fams = (state.v6.familyOrder || []).map(fid => state.v6.families[fid]).filter(Boolean);
+          const hasFams = fams.length > 0;
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
             <div class="row-between"><h3 class="h3">🏠 Создать новую семью</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-            <input id="new-fam-name" type="text" class="input input-sm" placeholder="Название семьи" />
-            <input id="new-fam-child" type="text" class="input input-sm" placeholder="Имя первого ребёнка" />
-            <div class="grid-2 mt-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Назад</button><button type="button" onclick="App.submitCreateFamily()" class="btn btn-setup btn-sm">Создать</button></div>
+            <div class="col" style="gap:8px;">
+              <input id="new-fam-name" type="text" class="input input-sm" placeholder="Название семьи (например, Семья Ивановых)" />
+              <input id="new-fam-child" type="text" class="input input-sm" placeholder="Имя первого ребёнка *" />
+              <div>
+                <label class="txt-muted fw-bold" style="font-size:12.5px;display:block;margin-bottom:4px;">Дата рождения ребёнка *</label>
+                <div class="dob-combo">
+                  <input id="new-fam-dob-text" type="text" inputmode="numeric" maxlength="10" class="input input-sm" placeholder="ДД.ММ.ГГГГ или ДД.ММ.ГГ" oninput="this.value=maskRuDateInput(this.value)" />
+                  <label class="dob-cal-wrap" style="width:46px;" title="Календарь"><span>📅</span><input type="date" max="${todayStr()}" onchange="document.getElementById('new-fam-dob-text').value=isoToRuDate(this.value)" /></label>
+                </div>
+              </div>
+            </div>
+            ${hasFams ? `
+              <div class="card col" style="gap:8px;padding:12px;background:var(--surface-soft);">
+                <div class="fw-extra" style="font-size:13.5px;">📋 Скопировать настройки из другой семьи</div>
+                <select id="new-fam-copy-src" class="input input-sm" onchange="document.getElementById('new-fam-copy-checks').style.display=this.value?'flex':'none'">
+                  <option value="">Не копировать — начать с базовых</option>
+                  ${fams.map(f => `<option value="${escapeHtml(f.id)}" ${f.id === state.v6.activeFamilyId ? 'selected' : ''}>Из семьи «${escapeHtml(f.name || 'Семья')}»</option>`).join('')}
+                </select>
+                <div id="new-fam-copy-checks" class="col" style="gap:6px;font-size:13.5px;font-weight:700;">
+                  <label class="row" style="gap:8px;cursor:pointer;"><input type="checkbox" id="new-fam-cp-rules" checked /> Правила жетонов и бонусов</label>
+                  <label class="row" style="gap:8px;cursor:pointer;"><input type="checkbox" id="new-fam-cp-rewards" checked /> Магазин наград</label>
+                  <label class="row" style="gap:8px;cursor:pointer;"><input type="checkbox" id="new-fam-cp-cons" checked /> Список последствий</label>
+                  <label class="row" style="gap:8px;cursor:pointer;"><input type="checkbox" id="new-fam-cp-tasks" /> Список дел (иначе подберём по возрасту)</label>
+                  <label class="row" style="gap:8px;cursor:pointer;"><input type="checkbox" id="new-fam-cp-rem" checked /> Напоминания</label>
+                </div>
+              </div>
+            ` : ''}
+            <div class="txt-muted" style="font-size:12.5px;">Остальных детей можно будет добавить по очереди через «+ Ребёнок».</div>
+            <div class="col" style="gap:8px;">
+              <button type="button" onclick="App.submitCreateFamily(false)" class="btn btn-setup btn-sm btn-full">⚡ Создать сразу</button>
+              <button type="button" onclick="App.submitCreateFamily(true)" class="btn btn-soft btn-sm btn-full">Настроить правила вручную</button>
+            </div>
           </div></div>`;
         },
-        submitCreateFamily() {
+        submitCreateFamily(manualSetup) {
           const familyName = (document.getElementById('new-fam-name')?.value || '').trim();
           const childName = (document.getElementById('new-fam-child')?.value || '').trim();
+          const dobRaw = (document.getElementById('new-fam-dob-text')?.value || '').trim();
           if (!childName) { showToast('Введите имя ребёнка'); return; }
+          const dobCheck = validateRuDate(dobRaw);
+          if (!dobCheck.valid) { showToast(dobCheck.msg || 'Введите дату рождения ребёнка'); return; }
+          const copyFromFamilyId = document.getElementById('new-fam-copy-src')?.value || '';
+          const copyOpts = {
+            rules: !!document.getElementById('new-fam-cp-rules')?.checked,
+            rewards: !!document.getElementById('new-fam-cp-rewards')?.checked,
+            consequences: !!document.getElementById('new-fam-cp-cons')?.checked,
+            tasks: !!document.getElementById('new-fam-cp-tasks')?.checked,
+            reminders: !!document.getElementById('new-fam-cp-rem')?.checked
+          };
           this.closeModal();
-          this.requireParentPinIfNeeded(() => { AchivkiAPI.createNewFamily({ familyName, childName }); }, '🔐 PIN для создания семьи');
+          this.requireParentPinIfNeeded(() => {
+            AchivkiAPI.createNewFamily({ familyName, childName, birthDate: dobCheck.iso, copyFromFamilyId, copyOpts, manualSetup: !!manualSetup });
+          }, '🔐 PIN для создания семьи');
         },
         openAddChildModal() {
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          const kids = (fam && fam.childOrder || []).map(cid => fam.children[cid]).filter(Boolean);
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
             <div class="row-between"><h3 class="h3">🧒 Добавить ребёнка</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
-            <input id="add-child-name" type="text" class="input input-sm" placeholder="Имя ребёнка" />
-            <div class="grid-2 mt-2"><button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.submitAddChild()" class="btn btn-setup btn-sm">Добавить</button></div>
+            <div class="col" style="gap:8px;">
+              <input id="add-child-name" type="text" class="input input-sm" placeholder="Имя ребёнка *" />
+              <div>
+                <label class="txt-muted fw-bold" style="font-size:12.5px;display:block;margin-bottom:4px;">Дата рождения *</label>
+                <div class="dob-combo">
+                  <input id="add-child-dob-text" type="text" inputmode="numeric" maxlength="10" class="input input-sm" placeholder="ДД.ММ.ГГГГ или ДД.ММ.ГГ" oninput="this.value=maskRuDateInput(this.value)" />
+                  <label class="dob-cal-wrap" style="width:46px;" title="Календарь"><span>📅</span><input type="date" max="${todayStr()}" onchange="document.getElementById('add-child-dob-text').value=isoToRuDate(this.value)" /></label>
+                </div>
+              </div>
+              <div>
+                <label class="txt-muted fw-bold" style="font-size:12.5px;display:block;margin-bottom:4px;">Откуда взять список дел и навык?</label>
+                <select id="add-child-tasks-src" class="input input-sm">
+                  <option value="">Подобрать базовые дела по возрасту</option>
+                  ${kids.map(k => `<option value="${escapeHtml(k.id)}">Скопировать у: ${escapeHtml((k.profile && k.profile.childName) || 'Ребёнок')}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="info-flat info-setup" style="font-size:13px;">
+              ⚖️ <strong>Для сохранения справедливости</strong> магазин наград, последствия и правила жетонов общие для всей семьи. Отдельные награды или последствия можно точечно отключить для конкретного ребёнка в каталоге семьи.
+            </div>
+            <div class="col" style="gap:8px;">
+              <button type="button" onclick="App.submitAddChild(false)" class="btn btn-setup btn-sm btn-full">Добавить сразу</button>
+              <button type="button" onclick="App.submitAddChild(true)" class="btn btn-soft btn-sm btn-full">Настроить дела точечно</button>
+            </div>
           </div></div>`;
         },
-        submitAddChild() {
+        submitAddChild(openCustomTasks) {
           const childName = (document.getElementById('add-child-name')?.value || '').trim();
+          const dobRaw = (document.getElementById('add-child-dob-text')?.value || '').trim();
           if (!childName) { showToast('Введите имя ребёнка'); return; }
+          const dobCheck = validateRuDate(dobRaw);
+          if (!dobCheck.valid) { showToast(dobCheck.msg || 'Введите дату рождения ребёнка'); return; }
+          const copyFromChildId = document.getElementById('add-child-tasks-src')?.value || '';
           this.closeModal();
-          AchivkiAPI.addChildToCurrentFamily({ childName });
+          AchivkiAPI.addChildToCurrentFamily({ childName, birthDate: dobCheck.iso, copyFromChildId, openCustomTasks: !!openCustomTasks });
+        },
+        confirmDeletionModal(kind, targetId) {
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          if (!canCurrentUser('delete')) { showToast('Удаление доступно только родителям'); return; }
+          ensureFamilyAccessV6(fam);
+          const isFam = kind === 'family';
+          const activeParents = Object.values(fam.members || {}).filter(m => m.role === 'parent' && !m.revoked);
+          const needMutual = activeParents.length > 1;
+          const targetName = isFam
+            ? ((fam && fam.name) || 'Семья')
+            : ((fam && fam.children && fam.children[targetId] && fam.children[targetId].profile && fam.children[targetId].profile.childName) || 'Ребёнок');
+          const titleText = isFam ? `🗑️ Удалить семью «${escapeHtml(targetName)}»?` : `🗑️ Удалить профиль «${escapeHtml(targetName)}»?`;
+          const descText = isFam
+            ? (needMutual
+              ? 'В семье несколько родителей. После подтверждения создастся запрос на удаление — второму родителю нужно будет подтвердить его в течение 48 часов.'
+              : 'Семья и все её локальные данные на этом устройстве будут удалены. Это действие нельзя отменить.')
+            : (needMutual
+              ? 'В семье несколько родителей. После подтверждения создастся запрос на удаление профиля ребёнка — второму родителю нужно будет подтвердить его в течение 48 часов.'
+              : 'Профиль ребёнка, его история, жетоны и договоры будут удалены без возможности восстановления.');
+          const ctaLabel = needMutual ? 'Создать запрос' : 'Да, удалить';
+          const safeKind = isFam ? 'family' : 'child';
+          const safeId = escapeHtml(String(targetId || ''));
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">${titleText}</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <div class="info-flat info-rose" style="font-size:14px;">⚠️ ${descText}</div>
+            <div class="grid-2 mt-2">
+              <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button>
+              <button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.requestDeletion('${safeKind}','${safeId}'),'🔐 PIN для подтверждения удаления')" class="btn btn-rose btn-sm">${ctaLabel}</button>
+            </div>
+          </div></div>`;
         },
         confirmLeaveFamily() {
           const fam = getActiveFamilyV6();
@@ -6636,10 +7034,6 @@ service cloud.firestore {
               <button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / привязать через Google</button>
               <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>
             `}
-            <div class="col" style="gap:4px;">
-              <label class="txt-muted fw-bold" style="font-size:12.5px;">Название новой семьи (если создаёте впервые)</label>
-              <input id="auth-family-name-in" type="text" class="input input-sm" value="${escapeHtml((getActiveFamilyV6() && getActiveFamilyV6().name) || state.familyName || '')}" placeholder="Например: Семья Горбуновых" />
-            </div>
             <input id="auth-email-in" type="email" class="input input-sm" placeholder="Электронная почта (любая)" autocomplete="email" />
             <input id="auth-pass-in" type="password" class="input input-sm" placeholder="Пароль (от 6 символов)" autocomplete="current-password" />
             <div id="auth-err-box" class="err-msg" style="display:none;"></div>
@@ -6656,17 +7050,6 @@ service cloud.firestore {
             if (box) { box.textContent = (res && res.error) || 'Ошибка входа'; box.style.display = 'block'; }
             else showToast((res && res.error) || 'Ошибка входа');
             return;
-          }
-          const famNameVal = (document.getElementById('auth-family-name-in')?.value || '').trim();
-          if (famNameVal) {
-            const now = Date.now();
-            state.familyName = famNameVal;
-            state.familyNameUpdatedAt = now;
-            if (!state._syncMeta) state._syncMeta = {};
-            state._syncMeta.familyNameAt = now;
-            const fam = getActiveFamilyV6();
-            if (fam) { fam.name = famNameVal; fam.nameUpdatedAt = now; }
-            saveState({ skipCloud: true });
           }
           this.closeModal();
           if (state.familyCode) {
@@ -6739,9 +7122,11 @@ service cloud.firestore {
           }
         },
         async signOutAccountUI() {
+          try { if (window.AchivkiCloud && typeof AchivkiCloud.unsubscribe === 'function') AchivkiCloud.unsubscribe(); } catch (e) {}
+          try { if (typeof resetCloudSession === 'function') resetCloudSession(); } catch (e) {}
           await AchivkiCloud.signOutAccount();
           this.closeModal();
-          render();
+          AchivkiAPI.resetAll();
           showToast('Вы вышли из аккаунта');
         },
         renameFamily(newName) {
@@ -6783,12 +7168,73 @@ service cloud.firestore {
           showToast(`✏️ Имя обновлено: ${clean}`);
           return true;
         },
-        openConfirmAddInvitedFamilyModal(invCode, cRes) {
+        setOnboardingParentName(val) {
+          const clean = String(val || '').trim();
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          if (!fam) return;
+          ensureFamilyAccessV6(fam);
+          const m = fam.members[fam.localMemberId];
+          if (m) {
+            m.name = clean || 'Родитель';
+            m.nameUpdatedAt = Date.now();
+          }
+          saveState({ skipCloud: true });
+        },
+        openRenameMemberModal(memberId) {
+          migrateStateToV6();
+          const fam = getActiveFamilyV6();
+          ensureFamilyAccessV6(fam);
+          const tid = memberId || fam.localMemberId;
+          const m = fam && fam.members && fam.members[tid];
+          if (!m) return;
+          const isSelf = tid === fam.localMemberId;
+          document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+            <div class="row-between"><h3 class="h3">✏️ ${isSelf ? 'Как вас называть в семье?' : 'Изменить имя участника'}</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+            <p class="txt-info txt-muted">Это имя будет видно в списке участников и в истории действий (например, кто одобрил награду или закрыл день).</p>
+            <input id="rename-member-in" type="text" class="input input-sm" value="${escapeHtml(m.name || '')}" placeholder="Например: Мама, Папа, Бабушка" />
+            <div class="chip-row">
+              ${['Мама', 'Папа', 'Бабушка', 'Дедушка', 'Няня'].map(pr => `<button type="button" class="chip" style="padding:5px 10px;font-size:12.5px;" onclick="const el=document.getElementById('rename-member-in');if(el)el.value='${pr}';">${pr}</button>`).join('')}
+            </div>
+            <div class="grid-2 mt-2">
+              <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Отмена</button>
+              <button type="button" onclick="if(AchivkiAPI.renameMember('${escapeHtml(tid)}', document.getElementById('rename-member-in')?.value)) App.closeModal();" class="btn btn-setup btn-sm">Сохранить</button>
+            </div>
+          </div></div>`;
+          setTimeout(() => { const el = document.getElementById('rename-member-in'); if (el) el.focus(); }, 50);
+        },
+        exitChildTabletModeUI() {
+          const doExit = () => {
+            AchivkiAPI.setDeviceMode('parent');
+            AchivkiAPI.setRole('parent');
+            showToast('🔓 Взрослый режим разблокирован');
+          };
+          if (state.parentPin && state.parentPin.enabled && state.parentPin.code && state.parentPin.code.length === 4) {
+            this.openPinEntryModal(doExit, '🔐 PIN для выхода из детского режима');
+          } else {
+            document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
+              <div class="row-between"><h3 class="h3">🔐 Выйти во взрослый режим?</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
+              <div class="info-flat info-amber" style="font-size:14px;">Совет: задайте 4-значный PIN-код в «Ещё → PIN-код родителя», чтобы ребёнок не мог выйти сам.</div>
+              <div class="grid-2 mt-2">
+                <button type="button" onclick="App.closeModal()" class="btn btn-soft btn-sm">Остаться</button>
+                <button type="button" onclick="App.closeModal();AchivkiAPI.setDeviceMode('parent');AchivkiAPI.setRole('parent');" class="btn btn-setup btn-sm">Выйти</button>
+              </div>
+            </div></div>`;
+          }
+        },
+        copyInviteLink(code, isChild) {
+          copyTextSafe(buildInviteLinkUrl(code, !!isChild), 'Ссылка-приглашение скопирована 🔗');
+        },
+        openConfirmAddInvitedFamilyModal(invCode, cRes, prefillName) {
           const roleLabel = cRes && cRes.invite && cRes.invite.role === 'parent' ? '👤 Второй родитель' : '👀 Наблюдатель';
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
             <div class="row-between"><h3 class="h3">🏠 Добавить семью в мой кабинет?</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>
             <div class="info-flat info-setup" style="font-size:14.5px;">
               Ваша текущая семья и её данные сохранятся. Новая семья добавится в ваш кабинет с ролью <strong>${roleLabel}</strong>, и вы сможете переключаться между ними в любой момент.
+            </div>
+            <div class="col" style="gap:6px;">
+              <label class="txt-muted fw-bold" style="font-size:12.5px;">Как вас называть в этой семье?</label>
+              <input id="inv-confirm-member-name" type="text" class="input input-sm" value="${escapeHtml(prefillName || '')}" placeholder="Например: Мама, Папа, Бабушка" />
             </div>
             <div id="inv-confirm-err" class="err-msg"></div>
             <div class="grid-2">
@@ -6802,22 +7248,57 @@ service cloud.firestore {
           if (!pending) { this.closeModal(); return; }
           const btn = document.getElementById('btn-confirm-add-fam');
           const errEl = document.getElementById('inv-confirm-err');
+          const nameVal = (document.getElementById('inv-confirm-member-name')?.value || pending.memberName || '').trim();
           if (btn) { btn.disabled = true; btn.textContent = 'Добавляем…'; }
-          await this._applyInvitedFamilyToCabinet(pending.upperRaw, pending.cRes, btn, errEl);
+          await this._applyInvitedFamilyToCabinet(pending.upperRaw, pending.cRes, btn, errEl, nameVal);
           window._pendingInviteJoin = null;
         },
-        async _applyInvitedFamilyToCabinet(upperRaw, cRes, btn, errEl) {
+        async _applyChildDeviceLink(upperRaw, cRes, btn, errEl) {
           try {
             const loaded = await AchivkiCloud.loadFamily(cRes.familyCode);
             if (!loaded || !loaded.ok || !loaded.data) {
-              if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключить профиль ребёнка'; }
+              if (errEl) errEl.textContent = 'Не удалось загрузить семью';
+              return;
+            }
+            const targetFid = mergeCloudFamilyIntoCabinet(loaded.data, cRes.familyCode);
+            if (!targetFid) {
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключить профиль ребёнка'; }
+              if (errEl) errEl.textContent = 'Ошибка подключения';
+              return;
+            }
+            const targetFam = state.v6.families[targetFid];
+            const wantedChildId = (cRes.invite && cRes.invite.childId && targetFam.children && targetFam.children[cRes.invite.childId])
+              ? cRes.invite.childId
+              : (targetFam && targetFam.childOrder && targetFam.childOrder[0]);
+            state.onboardingDone = true;
+            state.v6.deviceMode = 'child_tablet';
+            state.role = 'child';
+            applyActiveFromV6(targetFid, wantedChildId);
+            if (typeof startCloudLifecycle === 'function') startCloudLifecycle();
+            this.closeModal();
+            playGentleChime();
+            render();
+            const cname = (state.profile && state.profile.childName) || 'Ребёнок';
+            showToast(`🧒 Устройство подключено к профилю «${cname}»!`);
+          } catch (e) {
+            if (btn) { btn.disabled = false; btn.textContent = 'Повторить'; }
+            if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
+          }
+        },
+        async _applyInvitedFamilyToCabinet(upperRaw, cRes, btn, errEl, memberName) {
+          try {
+            const loaded = await AchivkiCloud.loadFamily(cRes.familyCode);
+            if (!loaded || !loaded.ok || !loaded.data) {
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключиться'; }
               if (errEl) errEl.textContent = 'Не удалось загрузить семью';
               return;
             }
             const uid = AchivkiCloud.getAuthUid() || AchivkiCloud.getClientId();
+            const cleanMemName = (memberName || '').trim() || (cRes.invite.role === 'parent' ? 'Второй родитель' : 'Наблюдатель');
             const memberRec = {
               id: uid,
-              name: cRes.invite.role === 'parent' ? 'Второй родитель' : 'Наблюдатель',
+              name: cleanMemName,
               role: cRes.invite.role === 'parent' ? 'parent' : 'observer',
               childScope: cRes.invite.childScope || 'all',
               perms: cRes.invite.perms || defaultObserverPerms(),
@@ -6826,7 +7307,7 @@ service cloud.firestore {
             };
             const targetFid = mergeCloudFamilyIntoCabinet(loaded.data, cRes.familyCode, memberRec);
             if (!targetFid) {
-              if (btn) { btn.disabled = false; btn.textContent = 'Подключить семью'; }
+              if (btn) { btn.disabled = false; btn.textContent = 'Подключиться'; }
               if (errEl) errEl.textContent = 'Ошибка добавления семьи';
               return;
             }
@@ -6838,8 +7319,8 @@ service cloud.firestore {
             if (typeof pushFamilyToCloud === 'function') pushFamilyToCloud(cRes.familyCode).catch(() => {});
             this.closeModal();
             playGentleChime();
-            showToast(`🟢 Семья добавлена в ваш кабинет (${memberRec.role === 'parent' ? 'Родитель' : 'Наблюдатель'})!`);
-            this.openProfileSwitcherModal();
+            showToast(`🟢 Семья добавлена в ваш кабинет (${cleanMemName})!`);
+            if (state.v6.familyOrder.length > 1) this.openProfileSwitcherModal();
           } catch (e) {
             if (btn) { btn.disabled = false; btn.textContent = 'Повторить'; }
             if (errEl) errEl.textContent = 'Ошибка соединения — попробуйте ещё раз';
@@ -7033,8 +7514,26 @@ service cloud.firestore {
       function initApp() {
         try {
           applyTheme(); render();
-          if (state.onboardingDone || state.step !== 'intro') window.dismissSplash(true);
-          else setTimeout(() => window.dismissSplash(false), 3200);
+          let urlInviteCode = '';
+          let urlIsChild = false;
+          try {
+            const qp = new URLSearchParams(window.location.search || '');
+            const cLink = (qp.get('childlink') || '').trim().toUpperCase();
+            const aLink = (qp.get('invite') || '').trim().toUpperCase();
+            if (/^KID-[A-Z0-9]{6}$/.test(cLink)) { urlInviteCode = cLink; urlIsChild = true; }
+            else if (/^INV-[A-Z0-9]{6}$/.test(aLink)) { urlInviteCode = aLink; urlIsChild = false; }
+            if (urlInviteCode && window.history && typeof window.history.replaceState === 'function') {
+              window.history.replaceState({}, document.title, window.location.pathname);
+            }
+          } catch (e) {}
+          if (urlInviteCode) {
+            window.dismissSplash(true);
+            setTimeout(() => App.openJoinFamilyModal({ prefillCode: urlInviteCode, mode: urlIsChild ? 'child' : 'adult' }), 80);
+          } else if (state.onboardingDone || state.step !== 'intro') {
+            window.dismissSplash(true);
+          } else {
+            setTimeout(() => window.dismissSplash(false), 3200);
+          }
           try { startCloudLifecycle(); } catch (e) {}
         } catch (e) { window.dismissSplash(true); }
       }
