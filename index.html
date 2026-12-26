@@ -717,6 +717,7 @@
             state.drafts = { ...createInitialState().drafts, ...(p.drafts || {}) };
             // Всегда открываем приложение на текущем дне
             state.selectedDate = todayStr();
+            state.activeTab = 'today';
             const _nowLoad = new Date();
             state.calendarYear = _nowLoad.getFullYear();
             state.calendarMonth = _nowLoad.getMonth();
@@ -2387,7 +2388,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.6.0';
+      const APP_BUILD = '6.6.1';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -3844,13 +3845,7 @@
           if (navigateHome && typeof window.dismissSplash === 'function') window.dismissSplash(true);
           if (!deferRender) {
             render();
-            if (fromRealtime) {
-              const nowMs = Date.now();
-              if (nowMs - lastRealtimeToastAt >= REALTIME_TOAST_COOLDOWN_MS) {
-                lastRealtimeToastAt = nowMs;
-                showToast('🔄 Обновлено с другого устройства');
-              }
-            }
+            // Тихая синхронизация без спама тостами «Обновлено с другого устройства»
           } else {
             pendingRemoteApply = { ts: Date.now(), fromRealtime };
           }
@@ -3867,13 +3862,7 @@
         const p = pendingRemoteApply;
         pendingRemoteApply = null;
         render();
-        if (p.fromRealtime) {
-          const nowMs = Date.now();
-          if (nowMs - lastRealtimeToastAt >= REALTIME_TOAST_COOLDOWN_MS) {
-            lastRealtimeToastAt = nowMs;
-            showToast('🔄 Обновлено с другого устройства');
-          }
-        }
+        // Тихое применение отложенного обновления
       }
 
       function scheduleCloudPush(delayMs) {
@@ -5393,7 +5382,7 @@
         }
         if (sec === 'settings') {
           return `<button type="button" onclick="App.goBack()" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button><h2 class="h2 mb-4">⚙️ Напоминания и тема</h2>
-            <div class="card col mb-4">
+            ${canCurrentUser('manageFamily') ? `<div class="card col mb-4">
               <div class="row-between">
                 <div>
                   <div class="h3">📲 Уведомления в Telegram</div>
@@ -5410,7 +5399,7 @@
                 <button type="button" onclick="App.autoLinkTelegramParentId()" class="btn btn-accent btn-xs">⚡ Включить для меня</button>
                 <button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">📨 Проверить</button>
               </div>
-              ${canCurrentUser('manageFamily') && state.v6 && state.v6.familyOrder && state.v6.familyOrder.length ? `
+              ${state.v6 && state.v6.familyOrder && state.v6.familyOrder.length ? `
                 <div class="col" style="gap:8px;padding-top:8px;border-top:1px solid var(--border);">
                   <div class="fw-extra" style="font-size:13.5px;">🔔 Уведомления по семьям</div>
                   ${state.v6.familyOrder.map(fid => {
@@ -5420,7 +5409,7 @@
                   }).join('')}
                 </div>
               ` : ''}
-            </div>
+            </div>` : ''}
             <div class="card col mb-4"><div class="h3">🌗 Тема оформления</div><div class="grid-3">${[['light','☀️ День'],['night','🌙 Ночь'],['auto','🌗 Авто']].map(([m,l]) => `<button type="button" onclick="AchivkiAPI.updateSettings({theme:{mode:'${m}'}})" class="chip ${state.theme.mode===m?'active-setup':''}" style="text-align:center;">${l}</button>`).join('')}</div>
               <div class="grid-2 mt-2">
                 <label class="col" style="gap:4px;"><span class="txt-muted fw-bold" style="font-size:13px;">☀️ Время подъёма</span><input type="time" class="input input-sm" value="${escapeHtml(state.theme.dayStart||'07:00')}" onchange="AchivkiAPI.updateSettings({theme:{dayStart:this.value}})" /></label>
@@ -5428,14 +5417,14 @@
               </div>
             </div>
             <div class="card col mb-4"><div class="row-between"><div class="h3">🔔 Напоминания</div><button type="button" onclick="App.testNotif()" class="btn btn-soft btn-xs">Проверить</button></div>${state.reminders.map(r => `<div class="info-flat row-between" style="padding:10px 12px;gap:8px;"><div style="flex:1;min-width:0;"><div class="fw-bold" style="font-size:14px;">${escapeHtml(r.title)}</div><input type="time" class="input input-sm mt-2" style="width:126px;padding:6px 10px;" value="${escapeHtml(r.time||'08:00')}" onchange="App.setRemTime('${r.id}',this.value)" /></div><button type="button" role="switch" aria-checked="${r.enabled}" onclick="App.toggleRem('${r.id}')" class="toggle-switch ${r.enabled?'on':''}" aria-label="Напоминание"><span class="toggle-knob"></span></button></div>`).join('')}</div>
-            <div class="card col mb-4">
+            ${canCurrentUser('manageFamily') ? `<div class="card col mb-4">
               <div class="h3">👨‍👩‍👧 Второй родитель</div>
               <div class="txt-muted fw-bold" style="font-size:13.5px;">Быстрый вход по коду семьи и готовая инструкция для отправки в мессенджер.</div>
               <div class="grid-2">
                 <button type="button" onclick="App.openSecondParentJoinModal()" class="btn btn-sky btn-xs">👨‍👩‍👧 Вход 2-го родителя</button>
                 <button type="button" onclick="App.copySecondParentInvite()" class="btn btn-soft btn-xs">📋 Инструкция 2-му</button>
               </div>
-            </div>
+            </div>` : ''}
             <div class="card col mb-4">
               <div class="h3">📱 Уведомления браузера</div>
               <div class="info-flat row-between" style="padding:10px 12px;">
@@ -5536,7 +5525,7 @@
                 const cname = (ch && ch.profile && ch.profile.childName) || 'Ребёнок';
                 return `<div class="row" style="gap:8px;">
                   <input id="quick-child-rename-${escapeHtml(cid)}" type="text" class="input input-sm" value="${escapeHtml(cname)}" placeholder="Имя ребёнка" />
-                  <button type="button" onclick="App.renameChildProfile('${escapeHtml(cid)}', document.getElementById('quick-child-rename-${escapeHtml(cid)}')?.value)" class="btn btn-soft btn-sm" style="flex-shrink:0;">OK</button>
+                  <button type="button" onclick="App.renameChildProfile('${escapeHtml(cid)}', document.getElementById('quick-child-rename-${escapeHtml(cid)}')?.value)" class="btn btn-setup btn-sm" style="flex-shrink:0;">OK</button>
                 </div>`;
               }).join('')}
             </div>
@@ -5568,9 +5557,8 @@
             })()}
             <button type="button" onclick="App.setMore('family')" class="card row-between" style="text-align:left;${state.familyCode?'':'border-color:var(--sky);background:var(--sky-soft);'}"><div class="row"><span style="font-size:24px;">☁️</span><div><div class="fw-bold">Синхронизация и диагностика</div><div id="cloud-menu-sub" class="txt-muted" style="font-size:13px;">${state.familyCode?`${getShortSyncInfo().label || 'подключение'}`:'Включить облако для других устройств'}</div></div></div><span class="badge-pill" style="${state.familyCode?'background:var(--setup-soft);color:var(--setup-text);':''}">${state.familyCode?'Открыть':'Включить'}</span></button>
             <button type="button" onclick="App.openPinSettingsModal(false)" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔐</span><div><div class="fw-bold">PIN-код родителя</div><div class="txt-muted" style="font-size:13px;">${state.parentPin.enabled?'Включён':'Выключен'}</div></div></div><span class="chip ${state.parentPin.enabled?'active-setup':''}" style="padding:5px 10px;font-size:13px;">${state.parentPin.enabled?'Вкл':'Выкл'}</span></button>
-            <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">Напоминания, Telegram и тема</span></div><span class="txt-muted fw-extra">→</span></button>
+            <button type="button" onclick="App.setMore('settings')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🔔</span><span class="fw-bold">${isObserver ? 'Напоминания и тема' : 'Напоминания, Telegram и тема'}</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.setMore('method')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🧠</span><span class="fw-bold">О методе и источниках</span></div><span class="txt-muted fw-extra">→</span></button>
-            <button type="button" onclick="App.openChildDeviceGuideModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📲</span><div><div class="fw-bold">Установить на устройство ребёнка</div><div class="txt-muted" style="font-size:13px;">Режим детского планшета</div></div></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.setMore('creators')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💛</span><span class="fw-bold">О создателях</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.openDemoModal()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><span class="fw-bold">Демо-инструкция</span></div><span class="txt-muted fw-extra">→</span></button>
             <button type="button" onclick="App.openSupport()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💬</span><span class="fw-bold">Поддержка / Обратная связь</span></div><span class="txt-muted fw-extra">→</span></button>
@@ -7085,7 +7073,7 @@ service cloud.firestore {
           const descText = isFam
             ? (needMutual
               ? 'В семье несколько родителей. После подтверждения создастся запрос на удаление — второму родителю нужно будет подтвердить его в течение 48 часов.'
-              : 'Семья и все её локальные данные на этом устройстве будут удалены. Это действие нельзя отменить.')
+              : 'Семья и все её данные будут удалены как на этом устройстве, так и в облаке. Это действие нельзя отменить.')
             : (needMutual
               ? 'В семье несколько родителей. После подтверждения создастся запрос на удаление профиля ребёнка — второму родителю нужно будет подтвердить его в течение 48 часов.'
               : 'Профиль ребёнка, его история, жетоны и договоры будут удалены без возможности восстановления.');
@@ -7105,15 +7093,15 @@ service cloud.firestore {
           const fam = getActiveFamilyV6();
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
             <h3 class="h3">Выйти из семьи «${escapeHtml((fam && fam.name) || 'Семья')}»?</h3>
-            <p class="txt-info txt-muted">Данные в облаке не удалятся — семья исчезнет только с этого устройства.</p>
+            <p class="txt-info txt-muted">Данные в облаке не удалятся — семья исчезнет только с этого устройства. Чтобы вернуться обратно, войдите в свой аккаунт или попросите у второго родителя новый код приглашения.</p>
             <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.leaveCurrentFamily(),'🔐 PIN для выхода из семьи')" class="btn btn-rose btn-sm">Выйти</button></div>
           </div></div>`;
         },
         confirmLogoutProfile() {
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
-            <h3 class="h3">Выйти из профиля?</h3>
-            <p class="txt-info txt-muted">Локальная сессия на этом устройстве будет очищена. Облачные данные семей сохранятся.</p>
-            <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.closeModal();App.requireParentPinIfNeeded(()=>AchivkiAPI.logoutProfile(),'🔐 PIN для выхода из профиля')" class="btn btn-rose btn-sm">Выйти</button></div>
+            <h3 class="h3">Выйти из аккаунта?</h3>
+            <p class="txt-info txt-muted">Локальная сессия на этом устройстве будет полностью очищена. Облачные данные семей сохранятся — чтобы вернуться, просто войдите снова по почте и паролю (или через Google).</p>
+            <div class="grid-2"><button type="button" onclick="App.openProfileSwitcherModal()" class="btn btn-soft btn-sm">Отмена</button><button type="button" onclick="App.signOutAccountUI()" class="btn btn-rose btn-sm">Выйти</button></div>
           </div></div>`;
         },
         openAccountModal(opts) {
