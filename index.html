@@ -135,7 +135,7 @@
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
       background: var(--bg); border-bottom: 1.5px solid var(--border);
     }
-    .app-header .badge-pill { padding: 4px 7px; font-size: 12.5px; }
+    .app-header .badge-pill { height: 36px; padding: 0 9px; font-size: 14px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; }
     .profile-switcher-btn {
       display: inline-flex; align-items: center; gap: 5px;
       max-width: 215px; padding: 4px 10px 4px 8px; border-radius: 12px;
@@ -2502,7 +2502,7 @@
       // =======================================================================
       // ОБЛАЧНЫЙ МОСТ FIREBASE (ВЕРСИЯ 5.1: СЛИЯНИЕ БЕЗ ПОТЕРЬ, МЕДИА, TELEGRAM WEBVIEW)
       // =======================================================================
-      const APP_BUILD = '6.8.0';
+      const APP_BUILD = '6.9.0';
       const SUPPORT_GAS_URL = 'https://script.google.com/macros/s/AKfycbz6RgBcx3JmUk7Uhw9N20jpxRD7xp3Sj4DnvFAEa9Muimqv1sXrt_Qx0uZHd3uLUO-E/exec';
       const SUPPORT_CHAT_ID = '83855182';
       const FIREBASE_CONFIG = {
@@ -4551,41 +4551,80 @@
                     </div>
                     <div class="carousel-slide">
                       <div class="scene-stage mb-4">
-                        <div class="s3-shield"><div class="s3-ring"></div><div style="font-size:46px;line-height:1;">📜🛡️🪙</div></div>
-                        <div class="fw-extra mt-3" style="color:var(--setup-text);font-size:15px;">2 минуты вечером вместо уговоров</div>
+                        <div class="s3-shield"><div class="s3-ring"></div><div style="font-size:46px;line-height:1;">💛⏱️</div></div>
+                        <div class="fw-extra mt-3" style="color:var(--amber-text);font-size:15px;">10–15 минут тёплого внимания каждый день</div>
                       </div>
-                      <h1 class="h1 mb-2" style="text-align:center;">Всё по-честному</h1>
-                      <p class="txt-body txt-muted mb-3" style="text-align:center;">Рутину держит понятный договор, а заработанные жетоны никогда не сгорают.</p>
-                      <div class="info-flat" style="font-size:14px;text-align:center;">
-                        Доказательная методика (BPT, AAP).
-                        <div><button type="button" onclick="App.openMethodModal()" class="text-link-inline">Подробнее о методе и источниках →</button></div>
+                      <h1 class="h1 mb-2" style="text-align:center;">Время вместе</h1>
+                      <p class="txt-body txt-muted mb-3" style="text-align:center;">Вкладка <strong>«💛 Вместе»</strong> с идеями и таймером: любовь и время с родителем безусловны и НЕ зависят от жетонов.</p>
+                      <div class="info-flat" style="font-size:13.5px;text-align:center;">
+                        Доказательная методика (BPT, AAP) · Заработанные жетоны не сгорают.
+                        <div><button type="button" onclick="App.openMethodModal()" class="text-link-inline">Подробнее о методе →</button></div>
                       </div>
                     </div>
                     <div class="carousel-slide">
                       <div class="scene-stage mb-4">
-                        <div style="font-size:44px;line-height:1;margin-bottom:10px;">👨‍👩‍👧‍👦🎟️</div>
+                        <div style="font-size:44px;line-height:1;margin-bottom:10px;">👨‍👩‍👧‍👦🔐</div>
                         <div class="s1-list">
                           <div class="s1-row"><span>👤 Второй родитель</span><span class="badge-pill" style="background:var(--setup-soft);color:var(--setup-text);font-size:12px;">Полный доступ</span></div>
                           <div class="s1-row"><span>👀 Бабушка / няня</span><span class="badge-pill" style="background:var(--sky-soft);color:var(--sky-text);font-size:12px;">Наблюдатель</span></div>
-                          <div class="s1-row"><span>🧒 Несколько детей и семей</span><span class="badge-pill" style="background:var(--accent-soft);color:var(--accent-text);font-size:12px;">В 1 клик ▾</span></div>
+                          <div class="s1-row"><span>🧒 Детское устройство</span><span class="badge-pill" style="background:var(--accent-soft);color:var(--accent-text);font-size:12px;">Защита по PIN</span></div>
                         </div>
                       </div>
                       <h1 class="h1 mb-2" style="text-align:center;">Вся семья вместе</h1>
-                      <p class="txt-body txt-muted" style="text-align:center;">Приглашайте второго родителя и наблюдателей по одноразовому коду <strong>INV-XXXXXX</strong> в «Ещё → Управление семьёй», а новых детей и семьи добавляйте по нажатию на имя ребёнка вверху слева.</p>
+                      <p class="txt-body txt-muted" style="text-align:center;">Облачная синхронизация, приглашения в <strong>⚙️ Настройки → Семья и дети</strong> и обязательный PIN для защиты взрослого режима.</p>
                     </div>
                   </div>
                 </div>
               </div>
               <div>
                 <div class="slide-dots">${[0,1,2,3].map(i => `<button type="button" onclick="App.setSlide(${i})" class="slide-dot ${idx===i?'active':''}" aria-label="Слайд ${i+1}"></button>`).join('')}</div>
-                <button type="button" onclick="App.nextSlide()" class="btn btn-setup btn-full">${idx < 3 ? 'Далее →' : 'Начать настройку →'}</button>
+                <button type="button" onclick="App.nextSlide()" class="btn btn-setup btn-full">${idx < 3 ? 'Далее →' : 'Регистрация и вход →'}</button>
                 <div class="card col mt-3" style="gap:8px;padding:12px 14px;">
                   <div class="grid-2" style="gap:8px;">
-                    <button type="button" onclick="App.openAccountModal({ focusEmail: true })" class="btn btn-setup btn-sm">🔐 Взрослым: войти / создать</button>
-                    <button type="button" onclick="App.openChildBindModal()" class="btn btn-soft btn-sm">🧒 Я ребёнок: код устройства</button>
+                    <button type="button" onclick="App.goStep('auth_gate')" class="btn btn-setup btn-sm">🔐 Войти / Регистрация</button>
+                    <button type="button" onclick="App.openChildBindModal()" class="btn btn-soft btn-sm">🧒 Я ребёнок: код</button>
                   </div>
-                  <div class="txt-muted" style="font-size:12.5px;text-align:center;line-height:1.4;">Чтобы подключиться к уже существующей семье, попросите у родителя одноразовую ссылку-приглашение — вручную подключиться самому нельзя.</div>
+                  <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-xs btn-full">🎟️ У меня есть код-приглашение (INV)</button>
                 </div>
+              </div>
+            </div>`;
+        }
+
+        if (s === 'auth_gate') {
+          const au = window.AchivkiCloud && window.AchivkiCloud.getAuthUser ? window.AchivkiCloud.getAuthUser() : null;
+          const isLinked = !!(au && !au.isAnonymous);
+          const isTg = !!(window.AchivkiCloud && AchivkiCloud.isTelegramMiniApp && AchivkiCloud.isTelegramMiniApp());
+          return `
+            <div class="screen-wrap">
+              <div>
+                <button type="button" onclick="App.goStep('intro')" class="txt-muted fw-bold mb-3" style="font-size:15px;">← Назад</button>
+                <h2 class="h2 mb-2">🔐 Вход и регистрация</h2>
+                <div class="info-flat info-setup mb-4" style="font-size:14px;">
+                  Регистрация обязательна для всех взрослых: она сохраняет ваши семьи, жетоны и историю в облаке и позволяет синхронизировать устройства.
+                </div>
+                ${isLinked ? `
+                  <div class="card col mb-4" style="border-color:var(--accent);background:var(--accent-soft);gap:10px;">
+                    <div class="fw-extra" style="color:var(--accent-text);">✅ Вы вошли как ${escapeHtml(au.email || 'Пользователь')}</div>
+                    <button type="button" onclick="App.goStep('profile')" class="btn btn-accent btn-full">Продолжить настройку семьи →</button>
+                  </div>
+                ` : `
+                  <div class="card col mb-4" style="gap:10px;">
+                    ${!isTg ? `<button type="button" id="btn-auth-google" onclick="App.authGoogleUI()" class="btn btn-sky btn-full">🔵 Войти / создать через Google</button>
+                    <div class="txt-muted fw-bold" style="text-align:center;font-size:13px;">— или по почте и паролю —</div>` : ''}
+                    <input id="auth-email-in" type="email" class="input input-sm" placeholder="Электронная почта" autocomplete="email" />
+                    <input id="auth-pass-in" type="password" class="input input-sm" placeholder="Пароль (от 6 символов)" autocomplete="current-password" />
+                    <div id="auth-err-box" class="err-msg" style="display:none;"></div>
+                    <div class="grid-2">
+                      <button type="button" onclick="App.authEmailUI('register')" class="btn btn-accent btn-sm">Создать аккаунт</button>
+                      <button type="button" onclick="App.authEmailUI('login')" class="btn btn-setup btn-sm">Уже есть — Войти</button>
+                    </div>
+                    <button type="button" onclick="App.authResetPassUI()" class="btn-link" style="font-size:13px;padding:2px;">Забыли пароль?</button>
+                  </div>
+                  <div class="card col" style="gap:8px;padding:12px 14px;">
+                    <button type="button" onclick="App.openJoinFamilyModal()" class="btn btn-soft btn-sm btn-full">🎟️ Подключиться к семье по коду-приглашению</button>
+                    <button type="button" onclick="App.openChildBindModal()" class="btn-link" style="font-size:13px;padding:2px;">🧒 Я ребёнок: войти по коду устройства (без регистрации)</button>
+                  </div>
+                `}
               </div>
             </div>`;
         }
@@ -4594,7 +4633,9 @@
           const nameValid = p.childName.trim().length > 0;
           const dobText = p.birthDateText || '';
           const dobCheck = validateRuDate(dobText);
-          const canGo = nameValid && dobCheck.valid;
+          const pinCode = String((state.parentPin && state.parentPin.code) || '').replace(/\D/g, '');
+          const pinValid = pinCode.length === 4;
+          const canGo = nameValid && dobCheck.valid && pinValid;
           const showErr = (dobText.length === 10 || dobText.length === 8) && !dobCheck.valid;
           return `
             <div class="screen-wrap">
@@ -4629,6 +4670,11 @@
                     <div id="dob-error">${showErr ? `<div class="err-msg">${escapeHtml(dobCheck.msg)}</div>` : `<div class="txt-muted" style="font-size:13px;margin-top:4px;">2 цифры года (28.10.17) автоматически станут 2017</div>`}</div>
                   </div>
                   <div id="dob-preview">${renderProfileDobPreviewHtml(dobCheck)}</div>
+                  <div class="card col" style="gap:6px;padding:12px 14px;background:var(--setup-soft);border-color:var(--setup);">
+                    <label class="txt-info fw-extra" style="font-size:14px;">🔐 Придумайте 4-значный PIN взрослого <span style="color:var(--rose);">*</span></label>
+                    <div class="txt-muted" style="font-size:12.5px;">Обязательно — защитит настройки и переключение из детского режима.</div>
+                    <input id="prof-pin-input" type="password" inputmode="numeric" maxlength="4" class="input input-sm" style="text-align:center;font-size:20px;letter-spacing:8px;background:var(--surface);" value="${escapeHtml(pinCode)}" placeholder="••••" oninput="App.setOnboardingPin(this.value)" />
+                  </div>
                 </div>
               </div>
               <div class="col mt-4" style="gap:10px;">
@@ -4964,15 +5010,16 @@
                 <h2 class="h2 mb-3" style="text-align:center;">🤝 Как мы теперь действуем</h2>
                 <div class="info-flat col mb-4">
                   <div><strong>1. Отмечаем дела дня</strong> — нажимаем на кружок справа от дела.</div>
-                  <div><strong>2. Подводим итог вечером</strong> — ≥90% = 2 🪙, ≥70% = 1 🪙.</div>
-                  <div><strong>3. Копим и тратим в Магазине</strong> — выбираем цель ⭐ и обмениваем жетоны.</div>
+                  <div><strong>2. Подводим итог вечером</strong> — ≥90% = 2 🪙, ≥70% = 1 🪙, заработанные жетоны не сгорают.</div>
+                  <div><strong>3. 🌱 Новый навык</strong> — тренируется отдельно без штрафов за особую награду (можно подключить или поставить в очередь в «Настройках»).</div>
+                  <div><strong>4. 💛 Время вместе</strong> — вкладка с идеями и таймером на 10–15 мин: безусловное внимание родителя НЕ зависит от жетонов.</div>
                 </div>
                 <div class="card col mb-4">
                   <div class="fw-extra">👆 Попробуйте нажать на кружок (демо):</div>
                   <div class="row-between info-flat" style="padding:12px;"><div class="row"><span style="font-size:26px;">🪥</span><div><div class="fw-bold">Почистить зубы</div><div class="txt-muted fw-bold" style="font-size:13px;">${dLbl}</div></div></div><button type="button" onclick="App.cycleDemoTask()" class="status-circle status-${dst}">${dCh}</button></div>
                 </div>
                 <div class="card col mb-4" style="padding:14px 16px;gap:8px;">
-                  <div class="row-between"><div><div class="fw-extra" style="font-size:15px;">🪙 Стартовые жетоны (перенос наклеек)</div><div class="txt-muted fw-bold" style="font-size:13px;">Только при старте; дальше — через «+ Вне договора»</div></div><div class="row"><button type="button" onclick="App.adjStartTokens(-1)" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">${state.startingTokens||0} 🪙</span><button type="button" onclick="App.adjStartTokens(1)" class="icon-btn" style="width:34px;height:34px;">+</button></div></div>
+                  <div class="row-between"><div><div class="fw-extra" style="font-size:15px;">🪙 Стартовые жетоны</div><div class="txt-muted fw-bold" style="font-size:13px;">Если вы уже копили жетоны или наклейки в другом месте — перенесите баланс сюда</div></div><div class="row"><button type="button" onclick="App.adjStartTokens(-1)" class="icon-btn" style="width:34px;height:34px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;">${state.startingTokens||0} 🪙</span><button type="button" onclick="App.adjStartTokens(1)" class="icon-btn" style="width:34px;height:34px;">+</button></div></div>
                   <div class="txt-muted" style="font-size:13px;">💡 Олимпиады, победы и добрые дела без просьбы всегда можно добавить через <strong>«+ Вне договора»</strong>.</div>
                 </div>
                 <div class="card row-between mb-4" style="padding:14px 16px;">
@@ -5006,8 +5053,8 @@
               <button type="button" onclick="App.switchTab('shop')" class="badge-pill" title="Открыть Магазин наград">🪙 ${state.tokens}</button>
               <button type="button" onclick="App.switchTab('calendar')" class="badge-pill" title="Открыть Календарь огоньков">🔥 ${state.streak}</button>
               <button type="button" onclick="App.openFreezeInfoModal()" class="badge-pill" title="Заморозка серии">🧊 ${state.freezesOwned}</button>
-              ${!isChild ? `<button type="button" onclick="App.openGlobalInboxModal()" class="icon-btn" style="width:36px;height:36px;font-size:16px;position:relative;${globalPending>0?'border-color:var(--rose);background:var(--rose-soft);':''}" title="Уведомления по всем семьям">🔔${globalPending>0?`<span class="notif-badge" style="position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;font-size:10.5px;padding:0 4px;">${globalPending}</span>`:''}</button>` : ''}
-              <button type="button" onclick="App.cycleTheme()" class="icon-btn" style="width:36px;height:36px;font-size:16px;" title="Тема">${themeIcon}</button>
+              ${!isChild ? `<button type="button" onclick="App.openGlobalInboxModal()" class="icon-btn" style="width:36px;height:36px;font-size:18px;border-radius:12px;position:relative;${globalPending>0?'border-color:var(--rose);background:var(--rose-soft);':''}" title="Уведомления по всем семьям">🔔${globalPending>0?`<span class="notif-badge" style="position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;font-size:10.5px;padding:0 4px;">${globalPending}</span>`:''}</button>` : ''}
+              <button type="button" onclick="App.cycleTheme()" class="icon-btn" style="width:36px;height:36px;font-size:18px;border-radius:12px;" title="Тема">${themeIcon}</button>
             </div>
           </header>
           <div class="role-bar">
@@ -5327,7 +5374,7 @@
                 <div class="card col" style="gap:10px;padding:13px 14px;">
                   <div class="row-between">
                     <div class="row" style="gap:8px;"><span style="font-size:22px;">${escapeHtml(it.icon || '⭐')}</span><span class="fw-extra" style="font-size:15px;">${escapeHtml(it.title)}</span></div>
-                    ${cat === 'rewards' && it.cost ? `<span class="badge-pill">${it.cost} 🪙</span>` : ''}
+                    ${cat === 'rewards' && it.cost ? (canEdit ? `<div class="row" style="gap:5px;flex-shrink:0;"><button type="button" onclick="App.adjCatalogRewardCost('${escapeHtml(it.id)}',-1)" class="icon-btn" style="width:30px;height:30px;font-size:15px;">−</button><span class="fw-extra" style="min-width:44px;text-align:center;font-size:14px;">${it.cost} 🪙</span><button type="button" onclick="App.adjCatalogRewardCost('${escapeHtml(it.id)}',1)" class="icon-btn" style="width:30px;height:30px;font-size:15px;">+</button></div>` : `<span class="badge-pill">${it.cost} 🪙</span>`) : ''}
                   </div>
                   <div class="skill-chips">
                     ${fam.childOrder.map(cid => {
@@ -5350,7 +5397,8 @@
                     const th = computeThresholds(cnt);
                     const r2 = th.twoMin === cnt ? `${cnt}` : `${th.twoMin}–${cnt}`;
                     const r1 = th.oneMin === th.twoMin - 1 ? `${th.oneMin}` : `${th.oneMin}–${Math.max(th.oneMin, th.twoMin - 1)}`;
-                    return `<div class="info-flat" style="padding:9px 11px;font-size:13.5px;background:var(--surface);"><strong>${escapeHtml(cn)}</strong> (${cnt} дел): <strong>${r2}</strong> → 2 🪙 · <strong>${r1}</strong> → 1 🪙 · <strong>≤${th.consMax}</strong> → последствие</div>`;
+                    const zeroTxt = th.hasZeroBand ? ` · <strong>${th.zeroLabel}</strong> → 0 🪙` : '';
+                    return `<div class="info-flat" style="padding:9px 11px;font-size:13.5px;background:var(--surface);"><strong>${escapeHtml(cn)}</strong> (${cnt} дел): <strong>${r2}</strong> → 2 🪙 · <strong>${r1}</strong> → 1 🪙${zeroTxt} · <strong>≤${th.consMax}</strong> → последствие</div>`;
                   }).join('')}
                   <div class="txt-muted fw-bold" style="font-size:12.5px;">🔥 Огонёк горит за 1–2 🪙. Каждые 7 дней подряд → +${state.rules.weekBonusTokens ?? 3} 🪙. Полный месяц без пропусков → пропорциональный бонус (база ${state.rules.monthBonusTokens ?? 10} 🪙) + 1 🧊.</div>
                   ${canCurrentUser('manageFamily') ? `<div class="col" style="gap:6px;padding-top:6px;border-top:1px solid var(--border);">
@@ -5674,7 +5722,7 @@
                 </div>
               </div>
 
-              <details class="method-acc">
+              <details class="method-acc" ${state.drafts && state.drafts.adultsAccOpen ? 'open' : ''} ontoggle="App.setAdultsAccOpen(this.open)">
                 <summary><span>👥 Взрослые: родители и наблюдатели (${members.length})</span><span class="acc-chevron">▼</span></summary>
                 <div class="method-acc-body">
                   ${members.map(m => {
@@ -5705,13 +5753,17 @@
                     ${activeInvites.map(inv => {
                       const isKid = inv.kind === 'child_device' || String(inv.code || '').startsWith('KID-');
                       const roleTxt = isKid ? `📱 Устройство: ${escapeHtml(inv.childName || 'Ребёнок')}` : (inv.role === 'parent' ? '👤 Родитель' : '👀 Наблюдатель');
-                      return `<div class="info-flat col" style="padding:9px 10px;gap:6px;background:var(--sky-soft);">
-                        <div class="row-between"><span class="fw-extra" style="font-family:ui-monospace,monospace;">${escapeHtml(inv.code)}</span><span class="txt-muted fw-bold" style="font-size:12px;">⏳ ${escapeHtml(formatTimeLeftMs(inv.expiresAt))}</span></div>
-                        <div class="txt-muted fw-bold" style="font-size:12px;">${roleTxt}</div>
-                        <div class="row" style="gap:6px;flex-wrap:wrap;">
-                          <button type="button" onclick="App.copyInviteCode('${escapeHtml(inv.code)}')" class="btn btn-soft btn-xs">📋 Скопировать код</button>
-                          <button type="button" onclick="App.shareInviteLink('${escapeHtml(inv.code)}', ${isKid ? 'true' : 'false'})" class="btn btn-sky btn-xs">Поделиться ссылкой</button>
-                          <button type="button" onclick="AchivkiAPI.revokeInvite('${escapeHtml(inv.code)}')" class="btn btn-rose btn-xs" title="Отозвать">✕</button>
+                      return `<div class="info-flat col" style="padding:9px 11px;gap:5px;background:var(--sky-soft);">
+                        <div class="row-between" style="gap:6px;">
+                          <div style="min-width:0;">
+                            <div class="fw-extra" style="font-family:ui-monospace,monospace;font-size:14.5px;">${escapeHtml(inv.code)}</div>
+                            <div class="txt-muted fw-bold" style="font-size:12px;">${roleTxt} · ⏳ ${escapeHtml(formatTimeLeftMs(inv.expiresAt))}</div>
+                          </div>
+                          <div class="row" style="gap:5px;flex-shrink:0;">
+                            <button type="button" onclick="App.copyInviteCode('${escapeHtml(inv.code)}')" class="icon-btn" style="width:34px;height:34px;font-size:15px;" title="Скопировать код">📋</button>
+                            <button type="button" onclick="App.shareInviteLink('${escapeHtml(inv.code)}', ${isKid ? 'true' : 'false'})" class="icon-btn" style="width:34px;height:34px;font-size:15px;background:var(--sky-solid);color:#FFF;border-color:var(--sky-dark);" title="Поделиться ссылкой">🔗</button>
+                            <button type="button" onclick="AchivkiAPI.revokeInvite('${escapeHtml(inv.code)}')" class="icon-btn" style="width:34px;height:34px;font-size:14px;background:var(--rose-soft);color:var(--rose-text);border-color:var(--rose);" title="Отозвать">✕</button>
+                          </div>
                         </div>
                       </div>`;
                     }).join('')}
@@ -5770,8 +5822,7 @@
             <div class="col" style="gap:8px;">
               <div class="skill-block-label">Правила семьи</div>
               <button type="button" onclick="App.setMore('catalog')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📋</span><div><div class="fw-bold">Дела, награды и последствия</div><div class="txt-muted" style="font-size:13px;">Общий список с выбором по каждому ребёнку</div></div></div><span class="txt-muted fw-extra">→</span></button>
-              ${canCurrentUser('extendedEdit') ? `<button type="button" onclick="App.editC1()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">📜</span><div><div class="fw-bold">Редактировать Договор №1 (Рутина)</div><div class="txt-muted" style="font-size:13px;">Для активного ребёнка: ${escapeHtml((state.profile && state.profile.childName) || 'Ребёнок')}</div></div></div><span class="txt-muted fw-extra">→</span></button>
-              <button type="button" onclick="App.editC2()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">${state.skillContract.skipped?'Подключить Этап 2: Навык':'Навык и Договор №2'}</span></div><span class="txt-muted fw-extra">→</span></button>` : ''}
+              ${canCurrentUser('extendedEdit') ? `<button type="button" onclick="App.editC2()" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🌱</span><span class="fw-bold">${state.skillContract.skipped?'Подключить Этап 2: Навык':'Навык и Договор №2'}</span></div><span class="txt-muted fw-extra">→</span></button>` : ''}
               <button type="button" onclick="App.setMore('skill_ideas')" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">💡</span><div><div class="fw-bold">Идеи навыков</div><div class="txt-muted" style="font-size:13px;">Просмотр техник без изменения договора</div></div></div><span class="txt-muted fw-extra">→</span></button>
               <button type="button" onclick="App.openVacationModal(${!isVac})" class="card row-between" style="text-align:left;"><div class="row"><span style="font-size:24px;">🏖️</span><div><div class="fw-bold">Режим отпуска</div><div class="txt-muted" style="font-size:13px;">${isVac?'Включён (можно выбрать детей)':'Выключен'}</div></div></div><span class="chip ${isVac?'active-sky':''}" style="padding:5px 10px;font-size:13px;">${isVac?'Вкл':'Выкл'}</span></button>
             </div>
@@ -5939,7 +5990,43 @@
 
         cycleTheme() { const o = ['light','night','auto'], n = o[(o.indexOf(state.theme.mode)+1)%3]; AchivkiAPI.updateSettings({ theme: { mode: n } }); showToast({ light:'☀️ День', night:'🌙 Ночь', auto:'🌗 Авто' }[n]); },
         setSlide(i) { state.introSlide = i; saveState({ skipCloud: true }); render(); },
-        nextSlide() { if (state.introSlide < 3) { state.introSlide++; saveState({ skipCloud: true }); render(); } else this.goStep('profile'); },
+        nextSlide() {
+          if (state.introSlide < 3) { state.introSlide++; saveState({ skipCloud: true }); render(); return; }
+          const au = window.AchivkiCloud && window.AchivkiCloud.getAuthUser ? window.AchivkiCloud.getAuthUser() : null;
+          const isLinked = !!(au && !au.isAnonymous);
+          this.goStep(isLinked ? 'profile' : 'auth_gate');
+        },
+        setOnboardingPin(raw) {
+          const c = String(raw || '').replace(/\D/g, '').slice(0, 4);
+          const inp = document.getElementById('prof-pin-input');
+          if (inp && inp.value !== c) inp.value = c;
+          state.parentPin = { ...(state.parentPin || {}), code: c, enabled: c.length === 4 };
+          saveState({ skipCloud: true });
+          this.syncProfileDobUI();
+        },
+        setAdultsAccOpen(isOpen) {
+          if (!state.drafts) state.drafts = {};
+          state.drafts.adultsAccOpen = !!isOpen;
+        },
+        adjCatalogRewardCost(rewardId, delta) {
+          if (!canCurrentUser('extendedEdit')) { showToast('Нет прав на изменение цены'); return; }
+          const fam = getActiveFamilyV6();
+          ensureFamilyCatalogV6(fam);
+          const item = (fam.catalog.rewards || []).find(x => x.id === rewardId);
+          if (!item) return;
+          const nextCost = Math.max(1, Math.min(200, (Number(item.cost) || 1) + delta));
+          item.cost = nextCost;
+          const stR = (state.rewards || []).find(x => x.id === rewardId);
+          if (stR) stR.cost = nextCost;
+          (fam.childOrder || []).forEach(cid => {
+            const ch = fam.children && fam.children[cid];
+            if (ch && Array.isArray(ch.rewards)) {
+              const cr = ch.rewards.find(x => x.id === rewardId);
+              if (cr) cr.cost = nextCost;
+            }
+          });
+          saveState({ fast: true }); render();
+        },
         goStep(step) { stopCamera(); cameraMode = 'idle'; state.step = step; saveState({ skipCloud: true }); render(); window.scrollTo(0,0); },
         openContract(step) { cameraMode = 'idle'; if (step === 's1_contract') state.drafts.contractPage = 0; this.goStep(step); },
         openMethodModal() { document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()"><div class="row-between"><h3 class="h3">🧠 О методе</h3><button type="button" onclick="App.closeModal()" class="txt-muted fw-extra" style="font-size:20px;">✕</button></div>${renderMethodContentHtml()}<button type="button" onclick="App.closeModal()" class="btn btn-setup btn-full btn-sm mt-2">Закрыть</button></div></div>`; },
@@ -5953,7 +6040,8 @@
           const dobText = state.profile.birthDateText || '';
           const ch = validateRuDate(dobText);
           const showErr = (dobText.length === 8 || dobText.length === 10) && !ch.valid;
-          const ok = (state.profile.childName || '').trim().length > 0 && ch.valid;
+          const pinOk = String((state.parentPin && state.parentPin.code) || '').replace(/\D/g, '').length === 4;
+          const ok = (state.profile.childName || '').trim().length > 0 && ch.valid && pinOk;
 
           const inp = document.getElementById('prof-dob-text');
           if (inp) inp.classList.toggle('input-err', showErr);
@@ -6028,8 +6116,25 @@
           }
           return ch;
         },
-        startQuickByAge() { const ch = this.normalizeProfileDob(); if (!state.profile.childName.trim()||!ch.valid) { showToast('Введите имя и дату рождения'); return; } AchivkiAPI.applyQuickStartDefaults(ageToFilter(ch.age)); this.openContract('s1_contract'); },
-        nextFromProfile() { const ch = this.normalizeProfileDob(); if (!state.profile.childName.trim()||!ch.valid) { showToast('Введите имя и дату рождения'); return; } state.quickStartMode = false; const ids = EXPERT_DEFAULTS_BY_AGE[ageToFilter(ch.age)]||EXPERT_DEFAULTS_BY_AGE['8-9']; state.tasks.forEach(t => { if (!t.isCustom) t.selected = ids.includes(t.id); }); saveState(); this.goStep('how_setup_works'); },
+        startQuickByAge() {
+          const ch = this.normalizeProfileDob();
+          const pinOk = String((state.parentPin && state.parentPin.code) || '').replace(/\D/g, '').length === 4;
+          if (!state.profile.childName.trim() || !ch.valid || !pinOk) { showToast('Заполните имя, дату рождения и 4-значный PIN'); return; }
+          state.parentPin.enabled = true;
+          AchivkiAPI.applyQuickStartDefaults(ageToFilter(ch.age));
+          this.openContract('s1_contract');
+        },
+        nextFromProfile() {
+          const ch = this.normalizeProfileDob();
+          const pinOk = String((state.parentPin && state.parentPin.code) || '').replace(/\D/g, '').length === 4;
+          if (!state.profile.childName.trim() || !ch.valid || !pinOk) { showToast('Заполните имя, дату рождения и 4-значный PIN'); return; }
+          state.parentPin.enabled = true;
+          state.quickStartMode = false;
+          const ids = EXPERT_DEFAULTS_BY_AGE[ageToFilter(ch.age)] || EXPERT_DEFAULTS_BY_AGE['8-9'];
+          state.tasks.forEach(t => { if (!t.isCustom) t.selected = ids.includes(t.id); });
+          saveState();
+          this.goStep('how_setup_works');
+        },
         tweakBeforeSign() { state.quickStartMode = false; this.goStep('s1_tasks'); },
 
         setAgeFilter(f) { state.profile.ageFilter = f; saveState(); render(); },
@@ -7623,8 +7728,12 @@ service cloud.firestore {
         async restoreAccountFamiliesUI(silentEmpty) {
           const res = await AchivkiCloud.loadUserFamilyCodes();
           if (!res || !res.ok || !res.codes || !res.codes.length) {
+            if (!state.onboardingDone && state.step === 'auth_gate') {
+              state.step = 'profile';
+              saveState({ skipCloud: true });
+            }
             if (!silentEmpty) showToast('В этом аккаунте пока нет сохранённых семей');
-            else showToast('✅ Вход выполнен!');
+            else showToast('✅ Вход выполнен! Настройте профиль семьи');
             render();
             return;
           }
@@ -7768,6 +7877,14 @@ service cloud.firestore {
           }
         },
         openCreateInviteModal() {
+          const au = window.AchivkiCloud && window.AchivkiCloud.getAuthUser ? window.AchivkiCloud.getAuthUser() : null;
+          if (!au || au.isAnonymous) {
+            showToast('Сначала привяжите почту или Google, чтобы данные не потерялись');
+            this.openAccountModal({ focusEmail: true });
+            return;
+          }
+          if (!state.drafts) state.drafts = {};
+          state.drafts.adultsAccOpen = true;
           const fam = getActiveFamilyV6();
           ensureFamilyAccessV6(fam);
           document.getElementById('modal-root').innerHTML = `<div class="modal-backdrop" onclick="App.closeModal()"><div class="modal-sheet col" onclick="event.stopPropagation()">
@@ -7802,6 +7919,8 @@ service cloud.firestore {
             approveRewards: !!document.getElementById('inv-p-rew')?.checked,
             extendedEdit: !!document.getElementById('inv-p-ext')?.checked
           } : null;
+          if (!state.drafts) state.drafts = {};
+          state.drafts.adultsAccOpen = true;
           const inv = AchivkiAPI.createInvite({ role, childScope, perms });
           this.closeModal();
           if (inv) copyTextSafe(inv.code, `Код приглашения ${inv.code} создан и скопирован 📋`);
@@ -7844,11 +7963,20 @@ service cloud.firestore {
           state.drafts.joinOnboarding.step = Math.min(2, (Number(state.drafts.joinOnboarding.step) || 0) + 1);
           saveState({ skipCloud: true }); render();
         },
+        jumpJoinOnboardingToPin() {
+          if (!state.drafts.joinOnboarding) return;
+          state.drafts.joinOnboarding.step = 2;
+          saveState({ skipCloud: true }); render();
+        },
         finishJoinOnboarding(readPin) {
-          if (readPin) {
-            const pin = (document.getElementById('join-pin-input')?.value || '').replace(/\D/g, '').slice(0, 4);
-            if (pin.length === 4) AchivkiAPI.setParentPin({ enabled: true, code: pin });
+          const inpPin = (document.getElementById('join-pin-input')?.value || '').replace(/\D/g, '').slice(0, 4);
+          const curPin = String((state.parentPin && state.parentPin.code) || '').replace(/\D/g, '');
+          const finalPin = inpPin.length === 4 ? inpPin : curPin;
+          if (finalPin.length !== 4) {
+            showToast('🔐 Задайте обязательный 4-значный PIN-код');
+            return;
           }
+          AchivkiAPI.setParentPin({ enabled: true, code: finalPin });
           state.drafts.joinOnboarding = { active: false, role: 'parent', step: 0, familyId: null };
           state.onboardingDone = true;
           saveState({ skipCloud: true }); render();
@@ -7878,54 +8006,93 @@ service cloud.firestore {
           .map(cid => (fam.children[cid] && fam.children[cid].profile && fam.children[cid].profile.childName) || 'Ребёнок')
           .join(', ') || 'Ребёнок';
         const selTasks = getSelectedTasks();
+        const selRew = getSelectedRewards();
+        const selCons = getSelectedConsequences();
+        const pl = getDayPlanSummary(todayStr());
 
         if (step === 0) {
           return `<div class="screen-wrap">
             <div class="col" style="gap:14px;">
               <div class="row-between">
                 <span class="mode-pill">${isObs ? '👀 Наблюдатель · 1 из 3' : '👤 Второй родитель · 1 из 3'}</span>
-                ${!isObs ? `<button type="button" onclick="App.finishJoinOnboarding()" class="btn-link">Пропустить</button>` : ''}
+                ${!isObs ? `<button type="button" onclick="App.jumpJoinOnboardingToPin()" class="btn-link">К PIN-коду →</button>` : ''}
               </div>
-              <h2 class="h2">${isObs ? `Добро пожаловать в семью «${escapeHtml(famName)}»` : 'Как устроены «Ачивки»'}</h2>
+              <h2 class="h2">${isObs ? `Добро пожаловать в «${escapeHtml(famName)}»` : 'Как устроены «Ачивки»'}</h2>
               ${isObs
                 ? `<div class="info-flat info-sky">Вы подключены как <strong>наблюдатель</strong>. Доступные дети: <strong>${escapeHtml(childNames)}</strong>.</div>
-                   <div class="card col" style="gap:8px;"><div class="fw-extra">Что вы сможете делать</div><div class="txt-info txt-muted">Помогать отмечать ежедневные дела и видеть прогресс без риска случайно изменить настройки семьи.</div></div>
-                   <div class="card col" style="gap:6px;"><div class="fw-extra">👨‍👩‍👧 Другие семьи и свой профиль</div><div class="txt-info txt-muted">Нажмите на имя ребёнка вверху слева (<strong>▾</strong>), чтобы переключаться между детьми, <strong>подключиться ещё к одной семье по коду</strong> или <strong>создать свою отдельную семью</strong>.</div></div>`
-                : `<div class="info-flat info-setup">Ежедневная рутина приносит жетоны, а заработанные жетоны не сгорают. Все изменения синхронизируются между устройствами родителей.</div>
-                   <div class="card col" style="gap:8px;"><div class="fw-extra">Семья «${escapeHtml(famName)}»</div><div class="txt-info txt-muted">Дети: <strong>${escapeHtml(childNames)}</strong> · Дел в рутине: <strong>${selTasks.length}</strong></div></div>
-                   <div class="card col" style="gap:6px;"><div class="fw-extra">👨‍👩‍👧 Дети, семьи и приглашения</div><div class="txt-info txt-muted">Нажмите на имя ребёнка вверху слева (<strong>▾</strong>), чтобы <strong>добавить ещё ребёнка</strong>, <strong>подключиться к другой семье по коду</strong> или <strong>создать новую семью</strong>. Пригласить близких (код <strong>INV-XXXXXX</strong>) можно в «Ещё → Управление семьёй и приглашения».</div></div>`}
+                   <div class="card col" style="gap:8px;">
+                     <div class="fw-extra">Как здесь всё работает</div>
+                     <div class="txt-info">• <strong>Дела дня</strong> приносят жетоны (заработанные жетоны не сгорают) и зажигают огоньки 🔥.</div>
+                     <div class="txt-info">• <strong>💛 Время вместе</strong> — вкладка с идеями и таймером на 10–15 мин для тёплого общения без привязки к жетонам.</div>
+                     <div class="txt-info">• <strong>Переключатель сверху слева (▾)</strong> позволяет переключаться между детьми и семьями.</div>
+                   </div>`
+                : `<div class="info-flat info-setup">Семья <strong>«${escapeHtml(famName)}»</strong> · Дети: <strong>${escapeHtml(childNames)}</strong>. Все изменения синхронизируются между устройствами автоматически.</div>
+                   <div class="card col" style="gap:8px;">
+                     <div class="fw-extra">4 опоры приложения</div>
+                     <div class="txt-info">• <strong>✅ Рутина:</strong> ежедневные дела приносят жетоны и огоньки 🔥 (заработанные жетоны не сгорают).</div>
+                     <div class="txt-info">• <strong>🌱 Навык:</strong> тренировка одного нового навыка без штрафов за особую награду.</div>
+                     <div class="txt-info">• <strong>💛 Время вместе:</strong> 10–15 мин безусловного внимания каждый день (не зависит от жетонов).</div>
+                     <div class="txt-info">• <strong>⚙️ Настройки семьи:</strong> все правила, дети, приглашения (INV) и коды детских устройств (KID) собраны во вкладке «⚙️ Настройки».</div>
+                   </div>`}
             </div>
             <div class="sticky-footer"><button type="button" onclick="App.nextJoinOnboardingStep()" class="btn btn-setup btn-full">Далее →</button></div>
           </div>`;
         }
         if (step === 1) {
           const p = (m && m.perms) || defaultObserverPerms();
+          const obsAllowed = [];
+          if (p.dailyOps) obsAllowed.push('✅ Отмечать выполненные дела и подводить итоги дня');
+          if (p.approveRewards) obsAllowed.push('✅ Одобрять запросы наград из Магазина');
+          if (p.extendedEdit) obsAllowed.push('✅ Редактировать дела, награды и предложения');
+          if (!obsAllowed.length) obsAllowed.push('👀 Просматривать прогресс, дела и календарь детей');
           return `<div class="screen-wrap">
             <div class="col" style="gap:14px;">
               <div class="row-between">
                 <span class="mode-pill">${isObs ? '👀 Наблюдатель · 2 из 3' : '👤 Второй родитель · 2 из 3'}</span>
-                ${!isObs ? `<button type="button" onclick="App.finishJoinOnboarding()" class="btn-link">Пропустить</button>` : ''}
+                ${!isObs ? `<button type="button" onclick="App.jumpJoinOnboardingToPin()" class="btn-link">К PIN-коду →</button>` : ''}
               </div>
-              <h2 class="h2">${isObs ? 'Ваши права и договор' : 'Договор семьи'}</h2>
-              ${isObs ? `<div class="card col" style="gap:8px;"><div class="fw-extra">Выданные права</div><div class="txt-info">${p.dailyOps ? '✅' : '⛔'} Отметка дел и итоги дня</div><div class="txt-info">${p.approveRewards ? '✅' : '⛔'} Одобрение наград</div><div class="txt-info">${p.extendedEdit ? '✅' : '⛔'} Редактирование дел, наград и предложений</div></div>` : ''}
-              <div class="card col" style="gap:8px;"><div class="fw-extra">📜 Актуальные дела (${selTasks.length})</div>${selTasks.slice(0, 8).map(t => `<div class="txt-info">${escapeHtml(t.icon || '⭐')} ${escapeHtml(t.title)}</div>`).join('')}</div>
+              <h2 class="h2">${isObs ? 'Что вы можете делать' : 'Правила и договор семьи'}</h2>
+              ${isObs ? `<div class="card col" style="gap:8px;"><div class="fw-extra">Ваши возможности</div>${obsAllowed.map(txt => `<div class="txt-info">${txt}</div>`).join('')}</div>`
+                : `<div class="card col" style="gap:6px;">
+                    <div class="fw-extra">🪙 Пороги дня (${pl.activeCount} дел)</div>
+                    <div class="txt-info"><strong>${pl.twoRange}</strong> → 2 🪙 · <strong>${pl.oneRange}</strong> → 1 🪙${pl.th.hasZeroBand ? ` · <strong>${pl.th.zeroLabel}</strong> → 0 🪙` : ''} · <strong>${pl.consRange}</strong> → последствие</div>
+                    ${!state.skillContract.skipped ? `<div class="txt-info">🌱 <strong>Навык:</strong> ${escapeHtml(getActiveSkillTitle())} (${state.skillContract.completedDays||0}/${state.skillContract.targetDays||7} дн.)</div>` : ''}
+                  </div>`}
+              <div class="card col" style="gap:6px;">
+                <div class="fw-extra">📜 Все дела в рутине (${selTasks.length})</div>
+                ${selTasks.map(t => `<div class="txt-info">${escapeHtml(t.icon || '⭐')} ${escapeHtml(t.title)} <span class="txt-muted" style="font-size:12.5px;">(${formatSchedule(t)})</span></div>`).join('')}
+              </div>
+              ${!isObs ? `<div class="card col" style="gap:6px;">
+                <div class="fw-extra">🎁 Награды (${selRew.length}) и ⏸️ Последствия (${selCons.length})</div>
+                <div class="txt-muted" style="font-size:13.5px;">${selRew.slice(0, 4).map(r => `${escapeHtml(r.icon)} ${escapeHtml(r.title)} (${r.cost} 🪙)`).join(' · ')}${selRew.length > 4 ? ` и ещё ${selRew.length - 4}` : ''}</div>
+              </div>` : ''}
             </div>
-            <div class="sticky-footer"><button type="button" onclick="App.nextJoinOnboardingStep()" class="btn btn-setup btn-full">Далее →</button></div>
+            <div class="sticky-footer"><button type="button" onclick="App.nextJoinOnboardingStep()" class="btn btn-setup btn-full">Далее: PIN-код →</button></div>
           </div>`;
         }
         const notifOn = isFamilyNotifEnabled(fam && fam.id);
+        const existingPin = String((state.parentPin && state.parentPin.code) || '').replace(/\D/g, '');
         return `<div class="screen-wrap">
           <div class="col" style="gap:14px;">
             <span class="mode-pill">${isObs ? '👀 Наблюдатель · 3 из 3' : '👤 Второй родитель · 3 из 3'}</span>
-            <h2 class="h2">${isObs ? 'PIN-код на старте' : 'Уведомления и PIN-код'}</h2>
-            ${!isObs ? `<div class="card row-between"><div><div class="fw-extra">🔔 Уведомления семьи</div><div class="txt-muted" style="font-size:13px;">Получать события по «${escapeHtml(famName)}»</div></div><button type="button" onclick="App.toggleFamilyNotif('${fam.id}')" class="toggle-switch ${notifOn ? 'on' : ''}"><span class="toggle-knob"></span></button></div>` : ''}
-            <div class="card col" style="gap:10px;">
-              <div class="fw-extra">🔐 4-значный PIN-код на этом устройстве</div>
-              <div class="txt-muted" style="font-size:13px;">Защитит переключение профилей и вход во взрослый режим.</div>
-              <input id="join-pin-input" type="password" inputmode="numeric" maxlength="4" class="input" style="text-align:center;font-size:22px;letter-spacing:8px;" placeholder="••••" oninput="this.value=this.value.replace(/\\D/g,'').slice(0,4)" />
+            <h2 class="h2">${isObs ? 'Обязательный PIN-код' : 'PIN-код и уведомления'}</h2>
+            <div class="card col" style="gap:10px;border-color:var(--setup);background:var(--setup-soft);">
+              <div class="fw-extra">🔐 Задайте 4-значный PIN-код <span style="color:var(--rose);">*</span></div>
+              <div class="txt-muted" style="font-size:13px;">Обязательно для всех взрослых — защитит вход во взрослый режим и переключение профилей на этом устройстве.</div>
+              <input id="join-pin-input" type="password" inputmode="numeric" maxlength="4" class="input" style="text-align:center;font-size:22px;letter-spacing:8px;background:var(--surface);" value="${escapeHtml(existingPin)}" placeholder="••••" oninput="this.value=this.value.replace(/\\D/g,'').slice(0,4)" />
             </div>
+            ${!isObs ? `
+              <div class="card col" style="gap:10px;">
+                <div class="row-between">
+                  <div><div class="fw-extra">📲 Уведомления в Telegram</div><div class="txt-muted" style="font-size:13px;">Заявки на награды и итоги дня от детей приходят в бот @achivki_family_bot</div></div>
+                  <button type="button" onclick="App.toggleFamilyNotif('${fam.id}')" class="toggle-switch ${notifOn ? 'on' : ''}"><span class="toggle-knob"></span></button>
+                </div>
+                <button type="button" onclick="App.autoLinkTelegramParentId()" class="btn btn-accent btn-sm btn-full">⚡ Включить уведомления в Telegram для меня</button>
+                <div class="txt-muted" style="font-size:12px;">Если вы сейчас в браузере, подключить Telegram можно позже через бота @achivki_family_bot в «⚙️ Настройки → Напоминания, Telegram и тема».</div>
+              </div>
+            ` : ''}
           </div>
-          <div class="sticky-footer"><button type="button" onclick="App.finishJoinOnboarding(true)" class="btn btn-accent btn-full">Готово — открыть кабинет 🚀</button></div>
+          <div class="sticky-footer"><button type="button" onclick="App.finishJoinOnboarding(true)" class="btn btn-accent btn-full">Сохранить PIN и открыть кабинет 🚀</button></div>
         </div>`;
       }
 
